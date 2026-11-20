@@ -64,7 +64,7 @@ function useNamedFormation(id, side) {
     const item = savedFormations.find(x => x.id === id);
     if (!item) throw Error('保存した編成が見つかりません');
     if (!presetAvailable(item)) throw Error('未登録のカードがあります。カード管理から該当カードを追加してください');
-    config.picks[side] = item.ids.slice(); saveConfig();
+    config.picks[side] = item.ids.slice(); config.casualPicks[side] = item.ids.slice(0, 3); saveConfig();
     if (item.includeDeck) { deckSlots[side] = item.deck?.slice() || null; saveDeckSlots() }
     presetNotice = `「${item.name}」を${sideLabel(side)}に適用しました。${game ? '進行中の対戦には影響せず、次の新規対戦から使用します。' : '対戦を開始すると使用されます。'}`;
 }

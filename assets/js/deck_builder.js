@@ -23,11 +23,12 @@ function deckToCounts(cards) {
     return counts;
 }
 function deckExpand(counts) { return DECK_CARD_TYPES.flatMap(name => Array(Number(counts[name]) || 0).fill(name)) }
+function deckCardLimit(name) { return name === 'まほうの甲冑' ? 1 : 60 }
 function validateDeckCounts(counts) {
     let errors = [];
     if (!counts || typeof counts !== 'object') return { valid: false, errors: ['カード構成がありません'], total: 0, mp: [0, 0, 0] };
     let total = 0;
-    for (const name of DECK_CARD_TYPES) { const qty = counts[name]; if (!Number.isInteger(qty) || qty < 0 || qty > 60) errors.push(name + 'の枚数が不正'); else total += qty }
+    for (const name of DECK_CARD_TYPES) { const qty = counts[name]; if (!Number.isInteger(qty) || qty < 0 || qty > deckCardLimit(name)) errors.push(name + (name === 'まほうの甲冑' ? 'は1デッキ1枚までです' : 'の枚数が不正')); else total += qty }
     if (total !== 60) errors.push('合計は60枚（現在' + total + '枚）');
     const mp = [counts['1MP'], counts['2MP'], counts['3MP']];
     if (mp.some(q => !Number.isInteger(q) || q < 0)) errors.push('MPカードの値が不正');
@@ -62,14 +63,14 @@ function openDeckEditor(side, resetDraft) {
 }
 function changeDeckCount(name, delta) {
     if (!DECK_CARD_TYPES.includes(name) || !Number.isInteger(delta)) return;
-    deckDraft[name] = Math.max(0, Math.min(60, (deckDraft[name] || 0) + delta));
+    deckDraft[name] = Math.max(0, Math.min(deckCardLimit(name), (deckDraft[name] || 0) + delta));
     deckNotice = '';
 }
 function changeDeckAbsolute(name, raw) {
     if (!DECK_CARD_TYPES.includes(name)) return;
     const n = Number(raw);
     if (!Number.isFinite(n)) return;
-    deckDraft[name] = Math.max(0, Math.min(60, Math.trunc(n)));
+    deckDraft[name] = Math.max(0, Math.min(deckCardLimit(name), Math.trunc(n)));
     deckNotice = '';
 }
 function importDeckFile(json) {
@@ -96,7 +97,8 @@ function deckTeamRequirements(side) {
 }
 function deckItem(name) {
     const count = deckDraft[name] || 0;
-    return `<div class="deck-item"><div class="deck-item-label"><b>${escapeHTML(name)}</b><small>${escapeHTML(DECK_CARD_INFO[name] || 'カード')}</small></div><div class="deck-qty"><button type="button" data-act="deckStep" data-card="${escapeHTML(name)}" data-delta="-1" aria-label="${escapeHTML(name)}を1枚減らす" ${count === 0 ? 'disabled' : ''}>−</button><input type="number" data-act="deckCount" data-card="${escapeHTML(name)}" inputmode="numeric" min="0" max="60" value="${count}" aria-label="${escapeHTML(name)}の枚数"><button type="button" data-act="deckStep" data-card="${escapeHTML(name)}" data-delta="1" aria-label="${escapeHTML(name)}を1枚増やす" ${count === 60 ? 'disabled' : ''}>＋</button></div></div>`;
+    const limit = deckCardLimit(name);
+    return `<div class="deck-item"><div class="deck-item-label"><b>${escapeHTML(name)}</b><small>${escapeHTML(DECK_CARD_INFO[name] || 'カード')}${limit < 60 ? ` · 1デッキ最大${limit}枚` : ''}</small></div><div class="deck-qty"><button type="button" data-act="deckStep" data-card="${escapeHTML(name)}" data-delta="-1" aria-label="${escapeHTML(name)}を1枚減らす" ${count === 0 ? 'disabled' : ''}>−</button><input type="number" data-act="deckCount" data-card="${escapeHTML(name)}" inputmode="numeric" min="0" max="${limit}" value="${count}" aria-label="${escapeHTML(name)}の枚数"><button type="button" data-act="deckStep" data-card="${escapeHTML(name)}" data-delta="1" aria-label="${escapeHTML(name)}を1枚増やす" ${count >= limit ? 'disabled' : ''}>＋</button></div></div>`;
 }
 function renderDeckEditor() {
     if (!deckDraft) openDeckEditor(0, true);
