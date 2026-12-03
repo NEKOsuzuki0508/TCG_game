@@ -2011,6 +2011,27 @@ a {
     width: 100%
 }
 
+.copy-skill-list {
+    display: grid;
+    gap: 8px;
+    max-height: min(50vh, 420px);
+    overflow-y: auto;
+    margin: 14px 0
+}
+
+.copy-skill-list button {
+    display: grid;
+    gap: 5px;
+    width: 100%;
+    text-align: left
+}
+
+.copy-skill-list button span {
+    color: #bdcada;
+    font-size: 12px;
+    line-height: 1.5
+}
+
 @media(max-width:700px) {
     .manager-tabs {
         gap: 4px
@@ -3099,3 +3120,7 @@ a {
 .support-declaration-modal .exceed-options button { max-width: 100%; }
 .support-declaration-modal .exceed-options button small { display: block; margin-top: 5px; color: #b4c8d8; line-height: 1.5; }
 .support-declaration-modal .primary-btn:disabled { opacity: .4; cursor: not-allowed; }
+.alive-count { display: inline-block; margin-left: 8px; padding: 3px 8px; border-radius: 999px; background: rgba(95, 197, 180, .16); color: #8ce4d2; font-size: .72em; vertical-align: middle; }
+.delayed-effects { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; padding: 10px 14px; border: 1px solid #755a33; border-radius: 10px; background: #2b2419; color: #f1d9a5; font-size: .88rem; }
+.delayed-effects b { color: #ffe6aa; }
+.delayed-effects span { color: #e2d4b9; }
