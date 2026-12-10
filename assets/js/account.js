@@ -113,7 +113,7 @@ function accountStoreSyncState(revision, data) {
 }
 function accountLocalHasData() {
   const defaults = [FORMATIONS.find(f => f.key === 'counter')?.ids || [], FORMATIONS.find(f => f.key === 'mag')?.ids || []];
-  const picksChanged = !Array.isArray(config.picks) || config.picks.some((ids, i) => JSON.stringify(ids) !== JSON.stringify(defaults[i] || []));
+  const picksChanged = !Array.isArray(config.picks) || config.picks.some((ids, i) => { const def = defaults[i] || []; return !Array.isArray(ids) || ids.length !== def.length || ids.some((v, j) => v !== def[j]) });
   return USER_CARDS.length > 0 || savedFormations.length > 0 || deckSlots.some(Boolean) || picksChanged;
 }
 async function accountConnectAfterAuth({ registered = false } = {}) {

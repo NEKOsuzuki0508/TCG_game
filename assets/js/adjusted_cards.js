@@ -1,20 +1,40 @@
 /*
- * No.1000–1035 — 基本カード調整版の効果。
- * Challenge 1 (内部ID 1100–1135 / カード番号 No.88–123) の効果は後半の enemy1100 関数群で処理する。
- * 複数対象を選ぶ効果の一部はサイト内で自動選択する。
+ * 追加カード3階層の効果実装（2026-12-11 ユーザー提供の仕様書に基づく再実装）。
+ * 前半 source* / restoredSkillEffect = 1000番台「調整版」、後半 enemy1100* = 1100番台「初期版」
+ * （チャレンジLv.1敵）。1200番台「強化版」は challenge2_effects.js。
+ * 複数対象を選ぶ効果の一部は自動選択する。
  */
 'use strict';
 const RESTORED_IDS = new Set(Array.from({ length: 36 }, (_, i) => 1000 + i));
 function teamAlive(side) { return game.players[side].team.filter(h => h.hp > 0) }
 function hasAlive(side, id) { return teamAlive(side).some(h => baseCardId(h) === id) }
 function hasField(side, id) { return field(side).some(h => baseCardId(h) === id) }
-function sourceDebilitated(h) { return !!(h.burn || h.poison || h.sleep || h.confusion || h.charm || h.combustion || h.marks || statDebuff(h)) }
-function sourceTrue(actor, target, n, label = '確定ダメージ', boost = true) {
+function sourceAilmented(h) { return !!(h.burn || h.poison || h.sleep || h.confusion || h.charm) }
+function sourceDebilitated(h) { return sourceAilmented(h) || statDebuff(h) }
+function sourceTrue(actor, target, n, label = '確定ダメージ', boost = true, unblockable = false) {
     if (!target || target.hp <= 0) return 0;
     if (actor && ownerOf(actor) !== ownerOf(target) && ((game.currentSkillSpecial || []).includes('やみ') && traitNameOf(target) === 'もんばん' || (game.currentSkillSpecial || []).includes('水') && traitNameOf(target) === '地に足うまってる')) { log(`とくせい：${target.name}が属性カードの効果を無効化`); return 0 }
     const attackerSide = actor ? ownerOf(actor) : 1 - ownerOf(target);
-    const b = boost && hasField(attackerSide, 1010) ? 5 : 0;
-    return directDamage(actor, target, n + b, label, true);
+    // 1000番台の確定ダメージ補正: セドリック1010がフィールドにいる間+5、フランカ1001が
+    // フィールドにいる間「磁気波動」の確定ダメージ+5、アイリス1012がフィールドにいて
+    // 味方フィールドのぼうぎょ合計190以上のとき拡散・隣接確定ダメージ+10。
+    // unblockable=true（反撃）は防御で防げない確定ダメージとして届ける。
+    let b = 0;
+    if (boost) {
+        if (hasField(attackerSide, 1010)) b += 5;
+        if (/磁気波動/.test(label || '') && hasField(attackerSide, 1001)) b += 5;
+        if (/(拡散|隣接|連鎖電界|レイジアンカー|ルアーボム|ギガディフュージョン)/.test(label || '') && hasField(attackerSide, 1012)
+            && field(attackerSide).reduce((v, x) => v + stat(x, 'defense'), 0) >= 190) b += 10;
+    }
+    const dealt = directDamage(actor, target, n + b, label, !unblockable);
+    // リオ1015「レイジアンカー」: 隣接キャラクターへの確定ダメージを受けた敵の両隣へ確定5。
+    if (dealt > 0 && boost && /(拡散|連鎖電界|ルアーボム)/.test(label || '') && !/レイジアンカー/.test(label || '')
+        && hasField(attackerSide, 1015) && !game._rio1000Active) {
+        game._rio1000Active = true;
+        try { for (const e of enemyAdjacent(target)) sourceTrue(actor, e, 5, 'リオ「レイジアンカー」'); }
+        finally { game._rio1000Active = false; }
+    }
+    return dealt;
 }
 function sourceStartMatch() {
     for (let side = 0; side < 2; side++) {
@@ -37,12 +57,12 @@ function sourceOnEnter(h, firstEntry = true) {
 }
 function sourceTurnStart() {
     for (let side = 0; side < 2; side++) {
-        if (hasField(side, 1019)) {
+        if (hasAlive(side, 1019)) {
             let pool = field(1 - side); if (pool.length) buff(pool[rand(pool.length)], 'attack', -10, 0);
         }
-        if (hasField(side, 1025)) {
+        if (hasAlive(side, 1025)) {
             const pool = field(1 - side).filter(x => !x.combustion);
-            if (pool.length) sourceGiveCombustion(pool[rand(pool.length)]);
+            if (pool.length) sourceGiveCombustion(pool[rand(pool.length)], 10);
         }
         const p = game.players[side];
         if (p.adjustedOlgaBoost) {
@@ -56,15 +76,15 @@ function sourceStatBonus(h, s) {
     if (!game) return 0;
     const side = ownerOf(h), enemy = 1 - side; let b = 0;
     if (s === 'defense') {
-        if (h.marks && hasField(enemy, 1005)) b -= 10;
+        if (h.marks && hasAlive(enemy, 1005)) b -= 15;
         if (baseCardId(h) === 1029 && field(enemy).some(e => e.combustion)) b += 10;
     }
     if (s === 'attack') {
         if (baseCardId(h) === 1011) b += field(side).filter(x => x.hp < x.maxHp).length * 10;
-        if (baseCardId(h) === 1017 && field(side).reduce((v, x) => v + stat(x, 'defense'), 0) >= 150) b += 10;
-        if (hasField(enemy, 1022) && sourceDebilitated(h)) b -= 10;
+        if (baseCardId(h) === 1017 && field(side).reduce((v, x) => v + stat(x, 'defense'), 0) >= 160) b += 10;
+        if (hasField(enemy, 1022) && sourceAilmented(h)) b -= 10;
         if (baseCardId(h) === 1023) b += field(enemy).filter(sourceDebilitated).length * 10;
-        if (hasField(side, 1025) && field(enemy).some(x => x.combustion)) b += 10;
+        if (hasAlive(side, 1025) && field(enemy).some(x => x.combustion)) b += 15;
     }
     return b;
 }
@@ -76,7 +96,7 @@ function sourceAttackBonus(actor, target, side) {
 }
 function sourceExtraTrue(actor, target, side, baseTrue = 0) {
     let n = 0;
-    if (hasField(side, 1031) && game.players[side].attacks >= 1) n += 10;
+    if (hasField(side, 1031) && game.players[side].attacks >= 1) n += 5;
     if (baseTrue > 0 && hasField(side, 1010)) n += 5;
     if (baseCardId(actor) === 1027 && target.combustion) n += 10;
     return n;
@@ -97,45 +117,59 @@ function sourceOnMagnet(target, event, initiator = null, neighbors = null) {
         const wounded = teamAlive(side).sort((a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp))[0];
         if (wounded) heal(wounded, 10);
     }
-    if (hasField(side, 1003)) for (const n of (neighbors || enemyAdjacent(target))) sourceTrue(null, n, 5, 'エレナ「連鎖電界」', false);
-    if (baseCardId(initiator) === 1001 && roll(.3) && target.hp > 0) magnet(target, 1, false);
+    if (hasField(side, 1003)) for (const n of (neighbors || enemyAdjacent(target))) sourceTrue(null, n, 5, 'エレナ「連鎖電界」');
+    if (baseCardId(initiator) === 1001 && roll(.5) && target.hp > 0) magnet(target, 1, false);
 }
 function sourceOnDebuff(target) {
     const side = 1 - ownerOf(target), v = field(side).find(x => baseCardId(x) === 1021);
     if (v) { const pool = field(ownerOf(target)); if (pool.length) sourceTrue(v, pool[rand(pool.length)], 5, 'ヴェイン「アビサルヴェノム」'); }
 }
-function sourceGiveCombustion(target) {
+function sourceGiveCombustion(target, dmg = 15) {
     if (!target || target.hp <= 0 || target.combustion) return false;
     if (((game.currentSkillSpecial || []).includes('やみ') && traitNameOf(target) === 'もんばん') || ((game.currentSkillSpecial || []).includes('水') && traitNameOf(target) === '地に足うまってる')) return false;
-    target.combustion = 1; log(`${target.name}：燃焼を付与（次の行動直前に確定10）`); sourceOnDebuff(target); return true;
+    target.combustion = 1; target.combustionDamage = dmg; log(`${target.name}：燃焼を付与（次の行動直前に確定${dmg}）`); sourceOnDebuff(target); return true;
 }
 function sourceOnCombustion(target) {
     const side = 1 - ownerOf(target);
-    if (hasAlive(side, 1026)) sourceTrue(null, target, 5, 'ルチル「ポップンファイア」', false);
+    if (hasAlive(side, 1026)) sourceTrue(null, target, 5, 'ルチル「ポップンファイア」');
     if (hasAlive(side, 1028)) {
-        const h = teamAlive(side).sort((a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp))[0]; if (h) heal(h, 10);
+        const h = teamAlive(side).sort((a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp))[0]; if (h) heal(h, 15);
     }
 }
 function sourceOnHit(actor, target, amount, options) {
     const side = ownerOf(target), source = ownerOf(actor);
     if (source === side) return;
-    if (hasField(side, 1007)) sourceTrue(field(side).find(x => baseCardId(x) === 1007), actor, 10, '立華つむぎ「金遁の術」');
-    if (baseCardId(target) === 1009) sourceTrue(target, actor, 5, 'ヴァネッサ「挑発の重盾」');
+    if (hasField(side, 1007)) sourceTrue(field(side).find(x => baseCardId(x) === 1007), actor, 5, '立華つむぎ「金遁の術」', true, true);
+    if (baseCardId(target) === 1009) sourceTrue(target, actor, 5, 'ヴァネッサ「挑発の重盾」', true, true);
 }
 function sourceAdjacentHit(actor, target, n, label, neighbors = null, skillBased = true) {
     const side = ownerOf(actor), spread = n + (skillBased && hasField(side, 1016) ? 5 : 0);
-    for (const adjacent of (neighbors || enemyAdjacent(target))) {
-        sourceTrue(actor, adjacent, spread, label);
-        if (hasField(side, 1015)) for (const e of enemyAdjacent(adjacent)) sourceTrue(actor, e, 5, 'リオ「スプラッシュ共鳴」', false);
-    }
+    for (const adjacent of (neighbors || enemyAdjacent(target))) sourceTrue(actor, adjacent, spread, label);
 }
+function normalActionKey(actor) { return actor.normalActionId !== undefined ? actor.normalActionId : 't' + game.turn + 'a' + game.players[ownerOf(actor)].attacks; }
 function sourceAfterNormal(actor, target) {
-    const side = ownerOf(actor);
-    if (hasField(side, 1000) && roll(.5)) {
+    const side = ownerOf(actor), key = normalActionKey(actor);
+    // ミヤ1000「エールストリーム」: 味方の通常攻撃時に100%でランダムな敵1体に磁気波動1枚
+    // （通常攻撃1回につき1度。3連撃でも1度）。超過は magnet() 経由で確定15+補正。
+    if (hasAlive(side, 1000) && actor._miya1000Action !== key) {
+        actor._miya1000Action = key;
         const enemies = field(1 - side); if (enemies.length) magnet(enemies[rand(enemies.length)], 1, false);
     }
-    if (baseCardId(actor) === 1014 && target.hp > 0 && roll(.3)) sourceAdjacentHit(actor, target, 5, 'ピスカ「ルアーボム」', null, false);
-    if (baseCardId(actor) === 1035 && roll(.3)) buff(actor, 'speed', 10, 1);
+    if (baseCardId(actor) === 1014 && target.hp > 0 && actor._piscaAction !== key) {
+        actor._piscaAction = key;
+        if (roll(.5)) sourceAdjacentHit(actor, target, 10, 'ピスカ「ルアーボム」', null, false);
+    }
+    if (baseCardId(actor) === 1035 && actor._emmaAction !== key) {
+        actor._emmaAction = key;
+        if (roll(.3)) buff(actor, 'speed', 10, 1);
+    }
+}
+function sourceAfterSkill(actor) {
+    // ミヤ1000: 味方が通常攻撃ではない行動（技の使用）を行ったとき60%で磁気波動1枚。
+    const side = ownerOf(actor);
+    if (hasAlive(side, 1000) && roll(.6)) {
+        const enemies = field(1 - side); if (enemies.length) magnet(enemies[rand(enemies.length)], 1, false);
+    }
 }
 function sourceAfterAttack(actor, target, amount, options) {
     const side = ownerOf(actor);
@@ -152,13 +186,8 @@ function sourceOnSkillCast(h, t) {
     const side = ownerOf(h);
     const iris = field(side).find(a => baseCardId(a) === 1012 && a.hp > 0);
     if (!iris) return;
-    // ハイドロバーンは同一ターン中に何度技を使っても+10のまま（重複加算しない）。
-    for (const a of field(side)) {
-        if (a.hydroBurnTurn === game.turn) continue;
-        buff(a, 'defense', 10, 0);
-        a.hydroBurnTurn = game.turn;
-    }
-    log(`とくせい：アイリス「ハイドロバーン」：味方全体のぼうぎょ＋10（ターン${game.turn}）`);
+    for (const a of field(side)) buff(a, 'defense', 5, 0);
+    log(`とくせい：アイリス「ハイドロバーン」：味方全体のぼうぎょ＋5（ターン${game.turn}）`);
 }
 function sourceEndRound() {
     for (let s = 0; s < 2; s++)if (hasField(s, 1034) && game.players[s].attacks >= 3) game.players[s].adjustedOlgaBoost = true;
@@ -175,39 +204,39 @@ async function restoredSkillEffect(h, i, t) {
     const hit = async (p, b = 0, who = t, opts = {}) => who && who.hp > 0 ? damage(h, who, opts.trueOnly ? 0 : p, opts.trueOnly ? p + b : b, { name: skill.name, ...opts }) : 0;
     const trueHit = async (p, who = t) => hit(p, 0, who, { trueOnly: true });
     switch (id) {
-        case 1000: for (let i = 0; i < 2 && t.hp > 0; i++)await trueHit(25); break;
+        case 1000: for (let i = 0; i < 2 && t.hp > 0; i++)await hit(30); break;
         case 1001: await hit(50); burst(t, 0, h); break;
         case 1002: await hit(40); if (t.hp > 0) magnet(t, 1, true); break;
         case 1003: await hit(50); burst(t, 0, h); break;
         case 1004: { heal(t, 30); const foes = field(1 - side); if (foes.length) magnet(foes[rand(foes.length)], 1, true); break; }
-        case 1005: await hit(70, t.marks ? 20 : 0); break;
+        case 1005: await hit(70, t.marks ? 15 : 0); break;
         case 1006: await hit(60); break;
         case 1007: await hit(50, t.hp < t.maxHp / 2 ? 15 : 0); break;
         case 1008: { const x = en.slice().sort((a, b) => a.hp - b.hp)[0]; if (x) await hit(60, 10, x); break; }
         case 1009: await hit(60, wasAttacked(h) ? 15 : 0); break;
-        case 1010: { const prev = t.flags.lastHitTurn === game.turn - 1; heal(t, prev ? 30 : 20); break; }
+        case 1010: { const prev = t.lastHitTurn === game.turn - 1; heal(t, prev ? 20 : 10); break; }
         case 1011: await hit(60, game.players[side].team.filter(x => x.hp <= 0).length * 10); break;
         case 1012: await hit(60); break;
         case 1013: await hit(70, stat(h, 'defense') >= 60 ? 15 : 0); break;
-        case 1014: { const neighbors = enemyAdjacent(t).slice(); await hit(60); sourceAdjacentHit(h, t, 10, skill.name + '・拡散', neighbors); break; }
-        case 1015: { const neighbors = enemyAdjacent(t).slice(); await hit(60); sourceAdjacentHit(h, t, 10, skill.name + '・拡散', neighbors); break; }
+        case 1014: { const neighbors = enemyAdjacent(t).slice(); await hit(60); sourceAdjacentHit(h, t, 5, skill.name + '・拡散', neighbors); break; }
+        case 1015: { const neighbors = enemyAdjacent(t).slice(); await hit(60); sourceAdjacentHit(h, t, 5, skill.name + '・拡散', neighbors); break; }
         case 1016: for (const x of [t, ...enemyAdjacent(t)]) buff(x, 'speed', -10, 0); break;
-        case 1017: { let triple = en.length === 3; for (const x of en.slice()) { await hit(40, 0, x); if (triple && x.hp > 0) sourceTrue(h, x, 10, 'ギルバート・追加', true); } break; }
+        case 1017: { let triple = en.length === 3; for (const x of en.slice()) { await hit(40, 0, x); if (triple && x.hp > 0) sourceTrue(h, x, 15, 'ギガディフュージョン・追加', true); } break; }
         case 1018: await hit(60); break;
         case 1019: await hit(50); if (t.hp > 0) t.banSkills = 1; break;
         case 1020: await hit(60, sourceDebilitated(t) ? 15 : 0); break;
-        case 1021: { await hit(50); if (t.hp > 0 && roll(.3)) ailment(t, 'confusion'); if (t.hp > 0 && roll(.3)) ailment(t, 'poison'); break; }
+        case 1021: { await hit(50); if (t.hp > 0 && roll(.4)) ailment(t, 'confusion'); if (t.hp > 0 && roll(.4)) ailment(t, 'poison'); break; }
         case 1022: ailment(t, 'sleep'); break;
-        case 1023: { const ailments = [t.burn > 0, t.poison > 0, t.sleep > 0, t.confusion > 0, t.charm > 0, t.combustion > 0, t.marks > 0, statDebuff(t)].filter(Boolean).length; await hit(80, 0, t, { trueOnly: ailments >= 2 }); break; }
+        case 1023: { const ailments = [t.burn > 0, t.poison > 0, t.sleep > 0, t.confusion > 0, t.charm > 0, statDebuff(t)].filter(Boolean).length; await hit(80, 0, t, { trueOnly: ailments >= 2 }); break; }
         case 1024: await hit(60); if (t.hp > 0 && !t.combustion) sourceGiveCombustion(t); break;
-        case 1025: { await hit(50); if (t.hp > 0 && t.combustion) { t.combustion = 0; sourceTrue(h, t, 15, 'リヴィア「燃焼爆発」'); const pool = en.filter(x => x.uid !== t.uid && !x.combustion); if (pool.length) sourceGiveCombustion(pool[rand(pool.length)]); } break; }
+        case 1025: { await hit(50); if (t.hp > 0 && t.combustion) { t.combustion = 0; t.combustionDamage = 0; sourceTrue(h, t, 15, 'リヴィア「燃焼爆発」'); const pool = en.filter(x => x.uid !== t.uid && !x.combustion); if (pool.length) sourceGiveCombustion(pool[rand(pool.length)], 10); } break; }
         case 1026: for (const x of en.slice()) { await hit(30, 0, x); if (x.hp > 0 && !x.combustion && roll(.3)) sourceGiveCombustion(x); } break;
         case 1027: await hit(60); if (t.combustion) { t.combustion = 0; for (const x of en.slice()) sourceTrue(h, x, 15, 'イグナ「連鎖爆炎」'); } break;
         case 1028: heal(t, 20); { const pool = en.filter(x => !x.combustion); if (pool.length) sourceGiveCombustion(pool[rand(pool.length)]); } break;
         case 1029: await hit(80, 0, t, { trueOnly: !!t.combustion }); break;
         case 1030: await hit(60); break;
         case 1031: await hit(50, game.players[side].attacks > 0 ? 15 : 0); break;
-        case 1032: for (let i = 0; i < 3 && t.hp > 0; i++)await hit(15 + i * 5); break;
+        case 1032: for (let i = 0; i < 3 && t.hp > 0; i++)await hit(15 + i * 10); break;
         case 1033: await hit(50, 0); if (t.hp > 0) sourceTrue(h, t, game.players[side].attacks * 5, 'メイメイ「ソニックブレット」'); break;
         case 1034: { const prior = game.players[side].attacks > 0; for (const x of en.slice()) { await hit(40, 0, x); if (prior && x.hp > 0) sourceTrue(h, x, 10, 'オルガ・追加爆撃'); } break; }
         case 1035: { const n = game.players[side].attacks >= 3 ? 3 : 2; for (let i = 0; i < n && t.hp > 0; i++)await hit(30); break; }
@@ -222,6 +251,8 @@ function enemy1100(h) { const id=baseCardId(h); return id>=1100 && id<=1135; }
 function enemy1100Has(side,id) { return field(side).some(x=>baseCardId(x)===id); }
 function enemy1100Alive(side,id) { return game.players[side].team.some(x=>x.hp>0&&baseCardId(x)===id); }
 function enemy1100TeamHas(side) { return game.players[side].team.some(x=>baseCardId(x)>=1100&&baseCardId(x)<=1135); }
+const __enemy1100TeamCache = new WeakMap();
+function enemy1100TeamHasCached(side) { const team = game.players[side].team; let v = __enemy1100TeamCache.get(team); if (v === undefined) { v = enemy1100TeamHas(side); __enemy1100TeamCache.set(team, v) } return v }
 function enemy1100True(actor,target,n,label) {
     if(!target||target.hp<=0)return 0;
     const side=actor?ownerOf(actor):1-ownerOf(target);
@@ -252,8 +283,10 @@ function enemy1100StartMatch() {
         const team=game.players[side].team;
         if(team.some(h=>[1100,1108,1114,1120,1126,1132].includes(baseCardId(h))))
             for(const h of team)h.nextBarrier=(h.nextBarrier||0)+1;
-        if(team.some(h=>baseCardId(h)===1102))
+        if(team.some(h=>[1102,1112,1118].includes(baseCardId(h))))
             for(const h of team)h.halfDamageUntil=2;
+        if(team.some(h=>baseCardId(h)===1130))
+            for(const h of team)h.combo35=true;
         if(team.some(h=>baseCardId(h)===1124)){
             const drawn=searchDeck(side,c=>/^[123]MP$/.test(c));
             if(drawn)log('ノルシュ「鉄壁の灼空」：MPカードを1枚ドロー');
@@ -288,14 +321,18 @@ function enemy1100TurnStart() {
         }
         if(player.enemy1100OlgaBoost){
             player.enemy1100OlgaBoost=false;
-            for(const ally of teamAlive(side))buff(ally,'attack',10,0);
-            log('オルガ「重爆撃陣形」：このターン、味方全員のこうげき＋10');
+            player.mpMod-=1;
+            log('オルガ「重爆撃陣形」：このターンの技コスト−1MP');
         }
     }
 }
 function enemy1100StatBonus(h,s) {
     if(!game||!h||h.hp<=0)return 0;
-    const side=ownerOf(h),foes=field(1-side),allies=field(side),id=baseCardId(h);
+    const side=ownerOf(h);
+    // 全条件は両チームのいずれかに1100番台カードが存在することに依存する。無ければ必ず0。
+    // チーム編成は対戦中に変わらない（team配列の差し替え時のみWeakMapが再計算する）。
+    if(!enemy1100TeamHasCached(side)&&!enemy1100TeamHasCached(1-side))return 0;
+    const foes=field(1-side),allies=field(side),id=baseCardId(h);
     let n=0;
     if(s==='attack'){
         if(enemy1100Has(side,1101))n+=20;
@@ -340,7 +377,6 @@ function enemy1100OnSkillCast(actor,target) {
     if(enemy1100Has(side,1112)){
         for(const ally of teamAlive(side))buff(ally,'defense',10,0);
         enemy1100DefenseTrigger(side);
-        if(target&&target.hp>0)buff(target,'attack',-10,0);
     }
 }
 function enemy1100OnHit(actor,target) {
@@ -351,18 +387,25 @@ function enemy1100OnHit(actor,target) {
 }
 async function enemy1100AfterNormal(actor,target) {
     const side=ownerOf(actor),id=baseCardId(actor),foes=field(1-side);
-    if(enemy1100Alive(side,1100)&&foes.length){
+    const key=normalActionKey(actor);
+    if(enemy1100Alive(side,1100)&&foes.length&&actor._miya1100Action!==key){
+        actor._miya1100Action=key;
         const count=Math.min(foes.length,2+rand(2));
-        for(const x of shuffled(foes).slice(0,count))magnet(x,1,true);
+        for(const x of shuffled(foes).slice(0,count))magnet(x,1,false);
     }
-    if(id===1135&&roll(.5)){
-        buff(actor,'speed',10,999);
-        if(foes.length)enemy1100True(actor,foes[rand(foes.length)],10,'エマ「オーバーブースト」');
+    if(id===1135&&actor._emma1100Action!==key){
+        actor._emma1100Action=key;
+        if(roll(.5)){
+            buff(actor,'speed',10,999);
+            if(foes.length)enemy1100True(actor,foes[rand(foes.length)],10,'エマ「オーバーブースト」');
+        }
     }
     if(id===1132&&roll(.5)&&target&&target.hp>0&&!actor.enemyExtraNormal){
         actor.enemyExtraNormal=true;
+        actor.normalActionId=(actor.normalActionId||0)+1;
         log('ビスコット「ストリングエアショー」：追加通常攻撃');
-        await damage(actor,target,stat(actor,'attack'),0,{normal:true,name:'追加通常攻撃'});
+        if(actor.combo35){for(let i=0;i<3&&target.hp>0;i++)await damage(actor,target,Math.round(stat(actor,'attack')*.35/10)*10,0,{normal:true,name:'追加通常攻撃'});}
+        else await damage(actor,target,stat(actor,'attack'),0,{normal:true,name:'追加通常攻撃'});
         actor.enemyExtraNormal=false;
     }
 }
@@ -409,7 +452,11 @@ function enemy1100MagnetBurst(target,amount,initiator,neighbors) {
 }
 function enemy1100MagnetCount(target,count,skillOrigin=true) {
     const side=1-ownerOf(target);
-    if(skillOrigin&&enemy1100Alive(side,1102)){log('ルネ「蒼雷華」：磁気波動を2枚追加');return count+2;}
+    if(enemy1100Alive(side,1102)){
+        const r=Math.random();
+        if(r<.3){log('ルネ「蒼雷華」：磁気波動を2枚追加');return count+2;}
+        if(r<.8){log('ルネ「蒼雷華」：磁気波動を1枚追加');return count+1;}
+    }
     return count;
 }
 function enemy1100OnDirectDamage(target,amount,reason,adjacentSnapshot=[]) {
@@ -436,7 +483,7 @@ async function enemy1100SkillEffect(h,i,t) {
     const adj=target=>enemyAdjacent(target).slice();
     const weakenedTarget=target=>enemy1100Debilitated(target);
     switch(id){
-    case 1100: await hit(t,80);break;
+    case 1100:{await hit(t,80);const pool=field(1-side);for(let k=0;k<2&&pool.length;k++)magnet(pool[rand(pool.length)],1,true);break;}
     case 1101:{
         const pool=foes.filter(x=>x.marks>0);if(pool.length)t=pool.sort((a,b)=>b.marks-a.marks)[0];
         for(let k=0;k<2&&t&&t.hp>0;k++)await hit(t,25);
@@ -452,18 +499,18 @@ async function enemy1100SkillEffect(h,i,t) {
         const pool=field(1-side);if(pool.length)magnet(pool[rand(pool.length)],1,true);
         break;
     }
-    case 1105: if(t.marks>0)fixed(t,100,'マグネットクラッシュ');else await hit(t,100);break;
+    case 1105: if(t&&t.marks>0)fixed(t,100,'マグネットクラッシュ');else await hit(t,100);break;
     case 1106: await hit(t,90);break;
     case 1107:{const wasBelow=t.hp<t.maxHp*.5;await hit(t,stat(h,'attack'));if(wasBelow&&t.hp>0)fixed(t,30,'リベンジスラッシュ追加');break;}
     case 1108:{const x=foes.slice().sort((a,b)=>a.hp-b.hp)[0];if(x){await hit(x,80);if(x.hp>0)fixed(x,20,'スナイプリベンジ追加');}break;}
     case 1109: await hit(t,stat(h,'defense'));if(wasAttacked(h))fixed(t,30,'カウンターブラスト追加');break;
-    case 1110:{const prev=(t.flags.lastHitTurn||0)===game.turn-1;heal(t,prev?50:30);break;}
+    case 1110:{const prev=t.lastHitTurn===game.turn-1;heal(t,prev?50:30);break;}
     case 1111:{const fallen=game.players[side].team.filter(x=>x.hp<=0).length;await hit(t,stat(h,'attack'));if(fallen)fixed(t,fallen*20,'ファイナルリベンジ追加');break;}
     case 1112: await hit(t,90);break;
     case 1113: await hit(t,90);if(stat(h,'defense')>=60&&t.hp>0)fixed(t,30,'完全解析追加');break;
     case 1114:{const near=adj(t);await hit(t,70);for(const x of near)fixed(x,20,'アクアスピア拡散');break;}
     case 1115:{const near=adj(t);await hit(t,70);for(const x of near)fixed(x,20,'インパクトスプレッド');break;}
-    case 1116:{for(const x of [t,...adj(t)])buff(x,'speed',-20,1);const ally=allies.find(x=>x.uid!==h.uid)||h;buff(ally,'defense',10,1);break;}
+    case 1116:{for(const x of [t,...adj(t)])buff(x,'speed',-10,1);const ally=allies.find(x=>x.uid!==h.uid)||h;buff(ally,'defense',10,1);break;}
     case 1117:{const triple=foes.length>=3,power=50+(enemy1100Has(side,1116)?10:0);for(const x of foes.slice()){await hit(x,power,0,{redirect:false});if(triple&&x.hp>0)fixed(x,20,'ギガディフュージョン追加');}break;}
     case 1118: await hit(t,90);break;
     case 1119: await hit(t,stat(h,'attack'));if(t.hp>0)t.banSkills=1;break;
@@ -473,15 +520,15 @@ async function enemy1100SkillEffect(h,i,t) {
         if(t.hp>0&&roll(.5))ailment(t,'confusion');
         if(t.hp>0&&roll(.5))ailment(t,'poison');
         break;
-    case 1122: if(roll(.5))ailment(t,'sleep');else ailment(t,'charm');buff(t,'defense',-10,1);break;
-    case 1123: if(enemy1100DebuffTypeCount(t)>=2)await hit(t,100,0,{ignoreDefense:true});else await hit(t,100);break;
+    case 1122: if(roll(.5))ailment(t,'sleep');else ailment(t,'charm',h.uid);buff(t,'defense',-10,1);break;
+    case 1123: await hit(t,100,0,{ignoreDefense:!!t&&enemy1100Debilitated(t)});break;
     case 1124: await hit(t,90);if(t.hp>0){if(!t.combustion)enemy1100GiveBurn(t);else fixed(t,10,'バタフライエフェクト追加');}break;
     case 1125:{const wasBurning=!!t.combustion;await hit(t,80);if(wasBurning){t.combustion=0;t.combustionDamage=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)enemy1100GiveBurn(pool[rand(pool.length)]);}break;}
     case 1126: for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(x.hp>0){if(x.combustion)buff(x,'defense',-20,1);else if(roll(.5))enemy1100GiveBurn(x);}}break;
-    case 1127:{const wasBurning=!!t.combustion;await hit(t,stat(h,'attack'));if(wasBurning){t.combustion=0;t.combustionDamage=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
+    case 1127:{const wasBurning=!!t.combustion;await hit(t,80);if(wasBurning){t.combustion=0;t.combustionDamage=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
     case 1128: heal(t,20);{const pool=field(1-side).filter(x=>!x.combustion);if(pool.length)enemy1100GiveBurn(pool[rand(pool.length)]);}break;
-    case 1129: await hit(t,100,0,{ignoreDefense:!!t.combustion});break;
-    case 1130: await hit(t,90);break;
+    case 1129: await hit(t,100,0,{ignoreDefense:!!t?.combustion});break;
+    case 1130: for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30);break;
     case 1131: await hit(t,stat(h,'attack'));if(game.players[side].attacks>1&&t.hp>0)fixed(t,30,'ソニックストライク追加');break;
     case 1132: for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30+k*15);break;
     case 1133: await hit(t,stat(h,'attack'));if(t.hp>0)fixed(t,game.players[side].attacks*10,'ソニックブレット追撃');break;

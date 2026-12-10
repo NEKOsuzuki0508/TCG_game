@@ -1215,7 +1215,9 @@ a {
     border: 1px solid #39516d;
     border-radius: 10px;
     background: #1b3148;
-    color: #e6f4fa
+    color: #e6f4fa;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 59px
 }
 
 .roster-card.checked {

@@ -2,8 +2,8 @@
 'use strict';
 function c2Has(side,id){return field(side).some(h=>h.id===id&&h.hp>0)}
 function c2Alive(side,id){return game.players[side].team.some(h=>h.id===id&&h.hp>0)}
-function c2Debilitated(h){return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm||h.combustion||statDebuff(h)))}
-function c2Ailmented(h){return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm||h.combustion))}
+function c2Debilitated(h){return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm||statDebuff(h)))}
+function c2Ailmented(h){return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm))}
 function c2True(actor,target,n,label){
   if(!target||target.hp<=0)return 0;
   return directDamage(actor,target,n,label||'確定ダメージ',false);
@@ -80,7 +80,7 @@ function challenge2StartMatch(){
     }
     const shieldSources=team.filter(h=>[1214,1220,1226,1232].includes(h.id));
     for(const source of shieldSources){c2ShieldTeam(side);log(source.name+'：味方全員に開幕シールド');}
-    if(team.some(h=>h.id===1202||h.id===1212||h.id===1218))for(const h of team)h.halfDamageUntil=game.turn+1;
+    if(team.some(h=>h.id===1202||h.id===1212||h.id===1218))for(const h of team)h.halfDamageUntil=2;
     if(team.some(h=>h.id===1224))searchDeck(side,c=>/^[123]MP$/.test(c));
     for(const h of team)if(h.id>=1230&&h.id<=1235)h.combo35=true;
   }
@@ -105,7 +105,10 @@ function challenge2TurnStart(){
 }
 function challenge2StatBonus(h,s){
   if(!h||h.hp<=0)return 0;
-  const side=ownerOf(h),foes=field(1-side),allies=field(side);
+  const side=ownerOf(h);
+  // 全条件は両チームのいずれかに1200番台カードが存在することに依存する。無ければ必ず0。
+  if(!game.players[side].team.some(x=>x.id>=1200&&x.id<=1235)&&!game.players[1-side].team.some(x=>x.id>=1200&&x.id<=1235))return 0;
+  const foes=field(1-side),allies=field(side);
   let n=0;
   if(h.id===1229&&foes.some(x=>x.combustion))n+=s==='attack'?15:s==='defense'?20:s==='speed'?10:0;
   if(h.id===1235&&s==='speed')n+=h.c2EmmaSpeedBonus||0;
@@ -210,8 +213,8 @@ async function challenge2SkillEffect(h,i,t){
     case 1201:{let x=foes.filter(x=>x.marks>0).sort((a,b)=>b.marks-a.marks)[0]||t;for(let k=0;k<2&&x&&x.hp>0;k++)await hit(x,25);if(x&&x.hp>0)challenge2Burst(x,h);break;}
     case 1202:await hit(t,90);if(t.hp>0)c2Mark(t,1,c2MagneticPower(h));break;
     case 1203:await hit(t,60);for(const x of foes.slice())if(x.marks)challenge2Burst(x,h);break;
-    case 1204:{for(const x of allies)heal(x,30);const cureTarget=allies.find(x=>x.sleep||x.burn||x.poison||x.confusion||x.charm)||allies[0];if(cureTarget)cure(cureTarget);if(t&&t.hp>0)c2Mark(t,1,c2MagneticPower(h));break;}
-    case 1205:await hit(t,100,0,{trueOnly:!!t.marks,fixedDamage:!!t.marks});break;
+    case 1204:{for(const x of game.players[side].team)heal(x,30);const cureTarget=game.players[side].team.filter(x=>x.hp>0&&(x.sleep||x.burn||x.poison||x.confusion||x.charm)).sort((a,b)=>(b.maxHp-b.hp)-(a.maxHp-a.hp))[0]||allies[0];if(cureTarget)cure(cureTarget);if(t&&t.hp>0)c2Mark(t,1,c2MagneticPower(h));break;}
+    case 1205:await hit(t,100,0,{trueOnly:!!t?.marks,fixedDamage:!!t?.marks});break;
     case 1206:await hit(t,90);break;
     case 1207:{const below=t.hp<t.maxHp*.5;await hit(t,stat(h,'attack'));if(below&&t.hp>0)fixed(t,30,'リベンジスラッシュ追加');break;}
     case 1208:{const x=foes.slice().sort((a,b)=>a.hp-b.hp)[0];if(x){await hit(x,80);if(x.hp>0)fixed(x,20,'スナイプリベンジ追加');}break;}
@@ -228,14 +231,14 @@ async function challenge2SkillEffect(h,i,t){
     case 1219:await hit(t,stat(h,'attack'));if(t.hp>0)t.banSkills=1;break;
     case 1220:await hit(t,80);if(t.hp>0&&c2Debilitated(t))fixed(t,40,'チェインキャノン追加');break;
     case 1221:await hit(t,stat(h,'attack'));if(t.hp>0){if(roll(.5))ailment(t,'confusion');if(roll(.5))ailment(t,'poison');}break;
-    case 1222:ailment(t,roll(.5)?'sleep':'charm');buff(t,'defense',-15,1);break;
-    case 1223:await hit(t,100,0,{trueOnly:c2Debilitated(t),fixedDamage:c2Debilitated(t)});break;
+    case 1222:{const _k=roll(.5)?'sleep':'charm';ailment(t,_k,_k==='charm'?h.uid:null);buff(t,'defense',-15,1);break;}
+    case 1223:await hit(t,100,0,{trueOnly:!!t&&c2Debilitated(t),fixedDamage:!!t&&c2Debilitated(t)});break;
     case 1224:await hit(t,90);if(t.hp>0){if(!t.combustion)c2GiveBurn(t,25);else fixed(t,10,'バタフライエフェクト追加');}break;
-    case 1225:{const was=!!t.combustion;await hit(t,80);if(was){t.combustion=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)]);}break;}
+    case 1225:{const was=!!t.combustion;await hit(t,80);if(was){t.combustion=0;t.combustionDamage=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)],25);}break;}
     case 1226:for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(x.hp>0){if(x.combustion)buff(x,'defense',-20,1);else if(roll(.5))c2GiveBurn(x);}}break;
     case 1227:{const was=!!t.combustion;await hit(t,90);if(was){t.combustion=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
     case 1228:heal(t,20);{const pool=field(1-side).filter(x=>!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)]);}break;
-    case 1229:await hit(t,100,0,{trueOnly:!!t.combustion});break;
+    case 1229:await hit(t,100,0,{trueOnly:!!t?.combustion});break;
     case 1230:for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30);break;
     case 1231:await hit(t,stat(h,'attack'));if(game.players[side].attacks>1&&t.hp>0)fixed(t,30,'ソニックストライク追加');break;
     case 1232:for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,40+k*15);break;

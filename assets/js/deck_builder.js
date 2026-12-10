@@ -3,6 +3,7 @@
 const DECK_STORAGE_KEY = 'tcg_vivid_decks_v1';
 const DECK_ELEMENT_CARDS = ['ほのおカード', '葉っぱカード', '水カード', 'やみカード', '風カード', 'どくカード', 'ひかりカード'];
 const DECK_CARD_TYPES = ['1MP', '2MP', '3MP', ...DECK_ELEMENT_CARDS, ...SUPPORTS];
+const DECK_CARD_TYPE_SET = new Set(DECK_CARD_TYPES);
 const DECK_CARD_INFO = {
     '1MP': '1MP分の技コスト', '2MP': '2MP分の技コスト', '3MP': '3MP分の技コスト',
     'ほのおカード': '火属性の技に使用', '葉っぱカード': '葉っぱ属性の技に使用', '水カード': '水属性の技に使用',
@@ -37,7 +38,7 @@ function validateDeckCounts(counts) {
 }
 function validateDeckArray(data) {
     if (!Array.isArray(data) || data.length !== 60) return false;
-    if (!data.every(name => typeof name === 'string' && DECK_CARD_TYPES.includes(name))) return false;
+    if (!data.every(name => typeof name === 'string' && DECK_CARD_TYPE_SET.has(name))) return false;
     return validateDeckCounts(deckToCounts(data)).valid;
 }
 function initDeckBuilder() {
