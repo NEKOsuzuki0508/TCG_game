@@ -434,8 +434,7 @@ function enemy1100MagnetOverflow(target) {
     if(enemy1100Alive(side,1103)&&!game.enemy1100MagnetChainActive){
         game.enemy1100MagnetChainActive=true;
         try{
-            const lineup=game.planned?.[ownerOf(target)]||game.players[ownerOf(target)].field,index=lineup.indexOf(target.uid);
-            const adjacent=[lineup[index-1],lineup[index+1]].filter(Boolean).map(uid=>game.players[ownerOf(target)].team.find(x=>x.uid===uid&&x.hp>0)).filter(Boolean);
+            const adjacent=adjacentUnits(target);
             for(const x of adjacent){magnet(x,1,false);enemy1100True(null,x,10,'エレナ「連鎖電界」');}
         }finally{game.enemy1100MagnetChainActive=false;}
     }

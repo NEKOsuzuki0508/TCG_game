@@ -165,23 +165,67 @@ function field(side) { if (__fieldMemo) { const cached = __fieldMemo[side]; if (
 // ツリー外では従来どおり毎回構築するので、状態変更の反映漏れは起きない。
 function withFieldMemo(fn) { if (__statDepth === 0) __fieldMemo = [null, null]; __statDepth++; try { return fn() } finally { if (--__statDepth === 0) __fieldMemo = null } }
 function bench(side) { return game.players[side].team.filter(h => h.hp > 0 && !game.players[side].field.includes(h.uid)) }
-// 自分のフィールドの並び順を変更する。field配列は隣接攻撃などの位置判定にも使われる。
-function reorderFieldUnits(side, fromUid, toUid) {
+// フィールドは左・中央・右の3スロット。players[side].field と game.planned[side] は
+// 長さ3のスロット配列（uid、または null=空きスロット）で保持する。
+// 中央が空き（null）の場合、左と右は隣接しない（両隣・隣接効果は空きを越えない）。
+// 従来の詰めた uid リスト（null を含まない配列）は左から順に配置したものとして扱う。
+const FIELD_SLOT_LABELS = ['左', '中央', '右'];
+function normalizeFieldSlots(list) {
+  const out = [null, null, null];
+  if (!Array.isArray(list)) return out;
+  if (list.some(u => u == null)) {
+    for (let i = 0; i < 3; i++) out[i] = list[i] ?? null;
+  } else {
+    for (let i = 0; i < Math.min(3, list.length); i++) out[i] = list[i];
+  }
+  return out;
+}
+// スロットごとの生存キャラクター（空き・死亡・未配置は null）。長さは常に3。
+function fieldSlots(side) {
+  const p = game.players[side];
+  return normalizeFieldSlots(p.field).map(uid => { const h = uid ? p.team.find(x => x.uid === uid) : null; return h && h.hp > 0 ? h : null });
+}
+function fieldSlotIndex(side, uid) { return normalizeFieldSlots(game.players[side].field).indexOf(uid) }
+function slotIndexOf(h) { return h && game ? fieldSlotIndex(ownerOf(h), h.uid) : -1 }
+// 両隣（左右のスロット）の生存キャラクター。空きスロットの向こう側は含まない。
+function adjacentUnits(h) {
+  if (!h || !game) return [];
+  const side = ownerOf(h); if (side < 0) return [];
+  const slots = fieldSlots(side), i = slots.findIndex(x => x && x.uid === h.uid);
+  if (i < 0) return [];
+  return [slots[i - 1], slots[i + 1]].filter(Boolean);
+}
+// フィールドから外す（死亡・ベンチ戻り）。従来どおり残りのキャラクターは
+// 左へ詰め直される（死亡で中央が空いても左右は隣接する。空きスロットは
+// 出場配置・位置変更で意図的に開けた場合にのみ生じる）。
+function removeFromField(h) {
+  const side = ownerOf(h); if (!game || side < 0) return;
+  const p = game.players[side];
+  p.field = p.field.filter(u => u && u !== h.uid);
+}
+// 自分のフィールドの位置を変更する（相手スロットのキャラクター／空きと入れ替え）。
+// field配列は隣接攻撃などの位置判定にも使われる。
+function moveFieldUnitToSlot(side, uid, slotIndex) {
   if (!game || game.phase !== 'acting' || selected || waiting) return false;
   const activeSide = game.mode === 'ai' ? 0 : (game.current?.side ?? -1);
   if (side !== activeSide || (game.mode === 'local' && game.current?.side !== side)) return false;
-  const p = game.players[side], from = p.field.indexOf(fromUid), to = p.field.indexOf(toUid);
-  if (from < 0 || to < 0 || from === to) return false;
-  p.field.splice(from, 1); p.field.splice(to, 0, fromUid);
-  log(`配置変更：${side ? '赤' : '青'}チームのフィールド位置を変更`);
+  const p = game.players[side], slots = normalizeFieldSlots(p.field), from = slots.indexOf(uid), to = Number(slotIndex);
+  if (from < 0 || !Number.isInteger(to) || to < 0 || to > 2 || from === to) return false;
+  [slots[from], slots[to]] = [slots[to], slots[from]];
+  p.field = slots;
+  log(`配置変更：${side ? '赤' : '青'}チームのフィールド位置を変更（${FIELD_SLOT_LABELS[from]}→${FIELD_SLOT_LABELS[to]}）`);
   persist();
   return true;
 }
+function reorderFieldUnits(side, fromUid, toUid) {
+  if (!game || !game.players?.[side]) return false;
+  const to = normalizeFieldSlots(game.players[side].field).indexOf(toUid);
+  return to >= 0 && moveFieldUnitToSlot(side, fromUid, to);
+}
 function shiftFieldUnit(side, uid, delta) {
   if (!game || !game.players?.[side]) return false;
-  const p = game.players[side], from = p.field.indexOf(uid), to = from + Number(delta);
-  if (from < 0 || to < 0 || to >= p.field.length) return false;
-  return reorderFieldUnits(side, uid, p.field[to]);
+  const from = normalizeFieldSlots(game.players[side].field).indexOf(uid);
+  return from >= 0 && moveFieldUnitToSlot(side, uid, from + Number(delta));
 }
 function alive(side) {
   return game.players[side].team.filter(h => h.hp > 0)
@@ -239,7 +283,8 @@ function weakened(h) { return !!(h.burn || h.poison || h.sleep || h.confusion ||
 function statDebuff(h) { return h.buffs.some(b => b.amount < 0 && b.until >= game.turn) }
 function sickness(h) { return !!(h.burn || h.poison || h.sleep || h.confusion) }
 function mostWounded(side) { let best; for (const h of field(side)) if (!best || (h.maxHp - h.hp) > (best.maxHp - best.hp)) best = h; return best }
-function enemyAdjacent(t) { let f = field(ownerOf(t)), i = f.findIndex(h => h.uid === t.uid); return [f[i - 1], f[i + 1]].filter(Boolean) }
+// 旧名のまま残す両隣取得（対象と同じ側の左右スロット）。中央が空きなら左と右は含まない。
+function enemyAdjacent(t) { return adjacentUnits(t) }
 function heal(h, n) { if (!h || h.hp <= 0) return; let prev = h.hp; h.hp = Math.min(h.maxHp, h.hp + n); if (h.hp > prev) log(`＋ ${h.name} HP ${prev} → ${h.hp}`) }
 function magnet(h, n = 1, skillOrigin = true) { if (!h || h.hp <= 0) return; let count = typeof enemy1100MagnetCount === 'function' ? enemy1100MagnetCount(h,n,skillOrigin) : n; if (typeof hasAlive === 'function' && hasAlive(1 - ownerOf(h), 1002) && roll(.6)) { count++; log('ルネ「蒼雷華」：磁気波動を1枚追加'); } for (let i = 0; i < count; i++) { if (h.marks < 3) { h.marks++; log(`⚡ ${h.name}に磁気波動（${h.marks}/3）`); if(typeof enemy1100MagnetApplied==='function')enemy1100MagnetApplied(h) } else { const side = 1 - ownerOf(h), bonus = ((typeof hasField === 'function' && hasField(side, 1001)) ? 5 : 0) + ((typeof hasField === 'function' && hasField(side, 1010)) ? 5 : 0); if(typeof enemy1100TeamHas==='function'&&enemy1100TeamHas(side)&&typeof enemy1100True==='function')enemy1100True(null,h,15,'磁気波動の超過');else directDamage(null,h,15+bonus,'磁気波動の超過',false); if(typeof enemy1100MagnetOverflow==='function')enemy1100MagnetOverflow(h) } } }
 function burst(h, n, initiator = null, neighbors = null) { if (!h || h.hp <= 0) return; let amt = Math.min(h.marks, n || h.marks); h.marks -= amt; if (amt) { const adjacent = (neighbors || enemyAdjacent(h).slice()); const side = 1 - ownerOf(h); const level1 = typeof enemy1100TeamHas==='function'&&enemy1100TeamHas(side); const perMark = level1 ? 20 + (typeof enemy1100Has==='function'&&enemy1100Has(side,1101)?10:0) + (typeof enemy1100Alive==='function'&&enemy1100Alive(side,1110)?10:0) : 10 + ((typeof hasField==='function'&&hasField(side,1001))?5:0) + ((typeof hasField==='function'&&hasField(side,1010))?5:0); const adelFlat = level1 && typeof enemy1100Alive==='function' && enemy1100Alive(side,1119) && typeof enemy1100Debilitated==='function' && enemy1100Debilitated(h) ? 10 : 0; log(`⚡ ${h.name}の磁気波動${amt}枚が炸裂`); directDamage(null,h,perMark*amt+adelFlat,'磁気波動の炸裂',false); if(typeof enemy1100MagnetBurst==='function')enemy1100MagnetBurst(h,amt,initiator,adjacent); if (typeof sourceOnMagnet === 'function') sourceOnMagnet(h, 'burst', initiator, adjacent) } }
@@ -289,7 +334,7 @@ function rawAttackBonus(actor, target, side) {
 function queueDeathTrait(h) { let c = HERO_MAP[h.id]; if (!c || !(/死んだとき|HPが0以下になったとき/.test(c.trait || ''))) return; if (!game.pendingDeathTraits) game.pendingDeathTraits = []; game.pendingDeathTraits.push({ actorUid: h.uid, skillName: '死亡時とくせい：' + c.traitName, description: c.trait, targetUid: game.players[ownerOf(h)].team.find(x => x.hp > 0)?.uid || game.players[1 - ownerOf(h)].team.find(x => x.hp > 0)?.uid || null, consumeAction: false, deathTrigger: true }); log(`死亡時効果：${h.name}「${c.traitName}」の処理待ち`) }
 function triggerDeathTrait(h) { if (h.deathProcessed) return; h.deathProcessed = true; let c = HERO_MAP[h.id]; if (!c) return; if (c.traitName === 'やみへのさそい') { let side = ownerOf(h), names = new Set((c.skills || []).map(x => x.name)); let targets = field(1 - side).filter(x => x.hp > 0 && (HERO_MAP[x.id]?.skills || []).some(sk => names.has(sk.name))); if (targets.length) { let target = targets[rand(targets.length)]; log(`死亡時効果：${h.name}「やみへのさそい」→ 共通の技を持つ${target.name}を道連れにする`); updateHp(target, -target.hp) } else log(`死亡時効果：${h.name}「やみへのさそい」対象なし`); return } queueDeathTrait(h) }
 function updateHp(h, val) { if (!h || !game) return; let wasAlive = h.hp > 0, oldHp = h.hp; if (val < 0 && wasAlive && h.exceedConvertTurn === game.turn) { const prevented = -val; h.exceedConvertDamage = Number(h.exceedConvertDamage || 0) + prevented; const before = h.hp; h.hp = Math.min(h.maxHp, h.hp + prevented); log('吸転換（コンバート）：' + h.name + 'が' + prevented + 'ダメージを無効化し、HPを' + (h.hp - before) + '回復'); return } h.hp = Math.max(0, Math.min(h.maxHp, h.hp + val)); if (val < 0 && wasAlive) { h.damageTakenThisTurn = (h.damageTakenThisTurn || 0) + Math.min(oldHp, -val); const trait = HERO_MAP[h.id]?.traitName; if (trait === 'ふくつのこころ' && !h.fukutsuUsed && h.turnStartHp > 0 && h.hp < h.turnStartHp / 2) { h.fukutsuUsed = true; const recovery = Math.floor((h.damageTakenThisTurn || 0) / 2); if (recovery > 0) { const before = h.hp; h.hp = Math.min(h.maxHp, h.hp + recovery); log(`とくせい：${h.name}「ふくつのこころ」HP ${before} → ${h.hp}（このターンの被ダメージの半分を回復）`) } } } if (val < 0 && wasAlive && game && !game._charmReflect) { const dealt = oldHp - h.hp; if (dealt > 0) { const victims = game.players.flatMap(p => p.team).filter(x => x.hp > 0 && x.uid !== h.uid && x.charm > 0 && (x.charmSources || []).includes(h.uid)); if (victims.length) { game._charmReflect = true; for (const x of victims) { const half = dealt / 2, base = Math.floor(half / 10) * 10, frac = half - base, reflected = dealt <= 10 ? dealt : base + (frac <= 2 ? 0 : frac <= 7 ? 5 : 10); if (reflected > 0) directDamage(null, x, reflected, `みりょう：${h.name}が受けたダメージの反射`, false) } game._charmReflect = false } } }
- if (val < 0 && wasAlive) h.flags.lastHitTurn=game.turn; if (wasAlive && h.hp === 0) { for (let p of game.players) p.field = p.field.filter(u => u !== h.uid); log(`退場：${h.name}が墓場へ`); triggerDeathTrait(h) } }
+ if (val < 0 && wasAlive) h.flags.lastHitTurn=game.turn; if (wasAlive && h.hp === 0) { removeFromField(h); log(`退場：${h.name}が墓場へ`); triggerDeathTrait(h) } }
 function directDamage(attacker, target, amount, reason = '確定ダメージ', isAttack = false) {
   if (!target || target.hp <= 0) return 0; if (attacker) target = forceTauntTarget(attacker, target); if (!target || target.hp <= 0) return 0; let dmg = amount; if(typeof challenge2FixedDamageBonus==='function')dmg=challenge2FixedDamageBonus(attacker,target,dmg,reason); if(dmg>0&&(target.skillDamageReduceUntil||-1)>=game.turn){dmg=Math.max(0,dmg-10);if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target));}
   if (isAttack) { dmg = applyDefencesSync(attacker, target, dmg, reason) }
@@ -389,19 +434,24 @@ function startMatch() {
   beginRound(); config.view = 'battle'; render()
 }
 function beginRound() { if (checkVictory()) return; game.turn++; game.phase = 'select'; game.planned = [null, null]; game.currentSelectSide = 0; game.current = null; selected = null; dropRoundFlags(); for (let p of game.players) for (let h of p.team) { h.turnStartHp = h.hp; h.damageTakenThisTurn = 0; h.acted = false } const drawCount = game.ruleMode === 'casual' ? 1 : 2; for (let side = 0; side < 2; side++)draw(side, drawCount); if (typeof sourceTurnStart === 'function') sourceTurnStart(); officialTraitTurnStart(); if (game.phase === 'ended') return; log(`━━ ターン${game.turn} 開始：各プレイヤー${drawCount}枚ドロー`); persist() }
+// 出場配置の確定。uidList は従来どおり詰めた uid リスト（左から順に配置）でも、
+// null を含む長さ3のスロット配列（例: [左uid, null, 右uid] で中央空け）でも受け付ける。
+// game.planned[side] には正規化した長さ3のスロット配列を保存する。
 function commitSelection(side, uidList) {
-  if (!uidList || uidList.length < 1 || uidList.length > 3) return alert('1〜3人を選択してください。');
-  if (uidList.some(uid => !alive(side).some(h => h.uid === uid))) return alert('選択に誤りがあります');
+  if (!Array.isArray(uidList) || uidList.length > 3) return alert('1〜3人を選択してください。');
+  const slots = normalizeFieldSlots(uidList), chosen = slots.filter(Boolean);
+  if (chosen.length < 1 || new Set(chosen).size !== chosen.length) return alert('1〜3人を選択してください。');
+  if (chosen.some(uid => !alive(side).some(h => h.uid === uid))) return alert('選択に誤りがあります');
 
   let requiredExceed = game.players[side].team.filter(h => h.hp > 0 && h.exceedPenaltyTurn === game.turn);
-  if (requiredExceed.some(h => !uidList.includes(h.uid))) { alert('超過機構の共通効果により、このターンは対象キャラクターを必ず出場させてください。'); render(); return; }
+  if (requiredExceed.some(h => !chosen.includes(h.uid))) { alert('超過機構の共通効果により、このターンは対象キャラクターを必ず出場させてください。'); render(); return; }
 
-  game.planned[side] = uidList.slice();
+  game.planned[side] = slots;
   selected = null;
 
   if (side === 0) {
     if (game.mode === 'ai') {
-      game.planned[1] = pickAiLineup(1);
+      game.planned[1] = normalizeFieldSlots(pickAiLineup(1));
       beginTurn();
     } else {
       game.currentSelectSide = 1;
@@ -643,7 +693,8 @@ async function endRound() {
   }
   for (let s = 0; s < 2; s++) { let p = game.players[s]; for (let h of p.team) h.buffs = h.buffs.filter(b => b.until > game.turn) }
   // 戦闘終了条件：そのターン終了時、フィールド上の味方が全員倒れていた側が敗北。
-  let lose0 = game.planned[0].length > 0 && game.planned[0].every(uid => game.players[0].team.find(h => h.uid === uid)?.hp <= 0), lose1 = game.planned[1].length > 0 && game.planned[1].every(uid => game.players[1].team.find(h => h.uid === uid)?.hp <= 0); if (lose0 || lose1) { finish(lose0 && lose1 ? -1 : lose0 ? 1 : 0); return }
+  const plannedDead = s => { const uids = (game.planned[s] || []).filter(Boolean); return uids.length > 0 && uids.every(uid => game.players[s].team.find(h => h.uid === uid)?.hp <= 0) };
+  let lose0 = plannedDead(0), lose1 = plannedDead(1); if (lose0 || lose1) { finish(lose0 && lose1 ? -1 : lose0 ? 1 : 0); return }
   beginRound(); render()
 }
 async function takeAiAction() {
@@ -756,7 +807,7 @@ async function skillEffect(h, i, t) {
     case 1023: if (i === 0) await shot(100, sickness(t) && statDebuff(t) ? 30 : 0); else { await shot(60); if (sickness(t)) buff(t, 'defense', -10, 1) } break;
     case 1024: if (i === 0) { await shot(70); ailment(t, 'burn') } else searchDeck(s, c => /^[123]MP$/.test(c)); break;
     case 1025: if (i === 0) { await shot(80); ailment(t, 'burn') } else for (let x of en.slice()) if (x.burn) directDamage(h, x, 15, '残照', false); break;
-    case 1026: if (i === 0) { await shot(60); ailment(t, 'burn'); await attackAdjacent(h, t, 20) } else { await shot(50); game.players[s].field = game.players[s].field.filter(uid => uid !== h.uid); log(`${h.name}がベンチへ戻る`) } break;
+    case 1026: if (i === 0) { await shot(60); ailment(t, 'burn'); await attackAdjacent(h, t, 20) } else { await shot(50); removeFromField(h); log(`${h.name}がベンチへ戻る`) } break;
     case 1027: if (i === 0) searchDeck(s, c => c === 'ほのおカード'); else heal(t, 30); break;
     case 1028: if (i === 0) await shot(70, t.burn ? 15 : 0); else { await shot(50); if (t.burn) heal(h, 20) } break;
     case 1029: if (i === 0) await shot(100, t.burn ? 20 : 0); else nextShield(t, 30); break;
@@ -775,7 +826,7 @@ function traitNameOf(h) { return h?.copiedTraitName || HERO_MAP[h?.id]?.traitNam
 function traitTextOf(h) { return h?.copiedTraitText || HERO_MAP[h?.id]?.trait || '' }
 function officialTraitAttackBonus(h) {
   if (!game || !h || h.hp <= 0) return 0; const side = ownerOf(h), f = field(side), idx = f.findIndex(x => x.uid === h.uid), tn = traitNameOf(h); let b = 0;
-  if (tn === 'いっぴきおおかみ' && idx >= 0 && f.length < 3) b += ((idx === 0 ? 1 : 0) + (idx === f.length - 1 ? 1 : 0)) * 10;
+  if (tn === 'いっぴきおおかみ' && idx >= 0 && f.length < 3) { const slots = fieldSlots(side), si = slots.findIndex(x => x && x.uid === h.uid); if (si >= 0) b += ((si === 0 || !slots[si - 1]) + (si === 2 || !slots[si + 1])) * 10 }
   if (tn === 'ツンデレ' && f.length >= 2) b += 20;
   if (tn === 'さんばんめ' && idx === 0) b += 10;
   if (tn === 'もう死んだのか？') b += game.players[1 - side].team.filter(x => x.hp <= 0).length * 10;
@@ -798,9 +849,9 @@ function officialTraitDamageReduce(actor, target, amount, options = {}) {
   return amount
 }
 function officialTraitOnHit(actor, target, amount, options = {}) {
-  if (!actor || !target || ownerOf(actor) === ownerOf(target)) return; const tn = traitNameOf(target), side = ownerOf(target), f = game.players[side].team, lineup = game.planned?.[side] || game.players[side].field, idx = lineup.indexOf(target.uid);
+  if (!actor || !target || ownerOf(actor) === ownerOf(target)) return; const tn = traitNameOf(target), side = ownerOf(target), f = game.players[side].team, slots = fieldSlots(side);
   if (tn === 'せんもんかには') { directDamage(target, actor, 10, `とくせい：${target.name}「せんもんかには」`, false) }
-  if (idx >= 0) { for (const guard of f) { if (guard.hp <= 0 || traitNameOf(guard) !== 'こいするおとめ') continue; const gi = lineup.indexOf(guard.uid), protectedUid = gi > 0 ? lineup[gi - 1] : lineup[gi + 1]; if (protectedUid === target.uid) { directDamage(guard, actor, 30, `とくせい：${guard.name}「こいするおとめ」`, false); break } } }
+  if (slots.some(x => x && x.uid === target.uid)) { for (const guard of f) { if (guard.hp <= 0 || traitNameOf(guard) !== 'こいするおとめ') continue; const gi = slots.findIndex(x => x && x.uid === guard.uid); if (gi < 0) continue; const protectedUnit = gi > 0 ? slots[gi - 1] : slots[gi + 1]; if (protectedUnit && protectedUnit.uid === target.uid) { directDamage(guard, actor, 30, `とくせい：${guard.name}「こいするおとめ」`, false); break } } }
 }
 function officialTraitAfterAttack(actor, target, options = {}) {
   if (!actor || !target || target.hp <= 0 || actor.variableBanTrait) return; const tn = traitNameOf(actor);
@@ -810,7 +861,7 @@ function officialTraitAfterAttack(actor, target, options = {}) {
   if (tn === 'さいようしないでください、たたかいたくありません') { if (roll(.5)) { heal(actor, 10); log(`とくせい：${actor.name}「${tn}」で自身のHP+10`) } else { actor.nextIn.push(10); log(`とくせい：${actor.name}「${tn}」で次に受けるダメージ-10`) } }
 }
 function officialTraitOnEnter(h, firstEntry = false) {
-  if (!game || !h || h.hp <= 0) return; const tn = traitNameOf(h), side = ownerOf(h), f = field(side), idx = f.findIndex(x => x.uid === h.uid), neighbors = [f[idx - 1], f[idx + 1]].filter(Boolean);
+  if (!game || !h || h.hp <= 0) return; const tn = traitNameOf(h), side = ownerOf(h), f = field(side), neighbors = adjacentUnits(h);
   if (tn === 'キャラバン') draw(side, 1);
   if (tn === 'はやおき') searchDeck(side, c => /^[123]MP$/.test(c));
   if (tn === 'フィルン') for (const x of f) heal(x, 10);
@@ -828,7 +879,7 @@ function officialTraitTurnStart() {
       const tn = traitNameOf(h);
       if (tn === 'ポーションマスター') { const seq = ['attack', 'defense', 'speed'], names = { attack: 'こうげき', defense: 'ぼうぎょ', speed: 'すばやさ' }; const stage = Number(h.potionStage || 0), key = seq[stage]; if (key === 'attack') h.baseA += 10; else if (key === 'defense') h.baseD += 10; else h.baseS += 10; h.potionStage = (stage + 1) % 3; log(`とくせい：${h.name}「ポーションマスター」${names[key]}＋10（攻${stat(h,'attack')}・防${stat(h,'defense')}・速${stat(h,'speed')}）`); const healed = roll(.1); log(`ポーションマスター回復判定 10%：${healed ? '成功' : '不発'}`); if (healed) { h.maxHp += 10; heal(h, 10); log(`${h.name}の最大HP＋10`) } }
       if (tn === '運命のコイン') buff(h, 'attack', roll(.5) ? 20 : -20, 0);
-      if (tn === 'ゆめみのささやき') { const i = f.findIndex(x => x.uid === h.uid), neighbor = f[i - 1] || f[i + 1]; if (neighbor) { const st = ['attack', 'defense', 'speed'][rand(3)]; buff(neighbor, st, 10, 0); log(`とくせい：${h.name}「ゆめみのささやき」→ ${neighbor.name}の${st}＋10`) } }
+      if (tn === 'ゆめみのささやき') { const neighbor = adjacentUnits(h)[0]; if (neighbor) { const st = ['attack', 'defense', 'speed'][rand(3)]; buff(neighbor, st, 10, 0); log(`とくせい：${h.name}「ゆめみのささやき」→ ${neighbor.name}の${st}＋10`) } }
       if (tn === 'げいじゅつか') { if (roll(.5)) { buff(h, 'attack', 20, 0); buff(h, 'defense', -20, 0) } else { buff(h, 'attack', -20, 0); buff(h, 'defense', 20, 0) } }
     }
   }
@@ -909,7 +960,7 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
   if (/行動できなく|行動不能/.test(d) && ! /攻撃できなく/.test(d) && targets.length) { for (const x of targets) { x.skipNextAction = Math.max(x.skipNextAction || 0, 1); log(`${x.name}は次の行動を行えない`) } applied = true }
   if (/次に受ける攻撃.{0,12}(?:防ぐ|無効)/.test(d)) { for (const x of (targets.length ? targets : [h])) { x.nextBarrier = (x.nextBarrier || 0) + 1; log(`${x.name}：次に受ける攻撃を1回防ぐ効果を付与`) } applied = true } else if (/(?:敵|相手)の攻撃を受けない|攻撃を受けない/.test(d)) { for (const x of (targets.length ? targets : [h])) { x.immuneTurn = game.turn; log(`${x.name}：このターン、敵の攻撃を受けない状態になった`) } applied = true }
   const reduceMatch = d.match(/(?:被ダメージ|受けるダメージ|攻撃のダメージ)を?\s*[-−]\s*(\d+)/); if (reduceMatch && targets.length) { const amount = Number(reduceMatch[1]); for (const x of targets) x.nextIn.push(amount); applied = true }
-  if (/ベンチに戻す/.test(d) && targets.length) { for (const x of targets) { game.players[ownerOf(x)].field = game.players[ownerOf(x)].field.filter(uid => uid !== x.uid); log(`${x.name}をベンチへ戻した`) } applied = true } else if (/このキャラクターはベンチに戻る|自分をベンチに戻る|ベンチに戻る/.test(d)) { game.players[side].field = game.players[side].field.filter(uid => uid !== h.uid); log(`${h.name}がベンチへ戻る`); applied = true }
+  if (/ベンチに戻す/.test(d) && targets.length) { for (const x of targets) { removeFromField(x); log(`${x.name}をベンチへ戻した`) } applied = true } else if (/このキャラクターはベンチに戻る|自分をベンチに戻る|ベンチに戻る/.test(d)) { removeFromField(h); log(`${h.name}がベンチへ戻る`); applied = true }
   if (!applied) { game.manualPending = { actorUid: h.uid, skillName: sk.name, description: sk.desc, targetUid: target?.uid || h.uid, consumeAction: true }; log(`自動処理に未対応のため手動裁定：${h.name}「${sk.name}」`); return true }
   log(`公式カード効果を処理：${h.name}「${sk.name}」`); return false
 }
@@ -1026,7 +1077,10 @@ function restore() {
       game.pendingDeathTraits = game.pendingDeathTraits || [];
       game.log = Array.isArray(game.log) ? game.log : [];
       let staleCharacterNames = false;
+      // 旧形式（詰めた uid リスト）の保存データもスロット配列へ正規化する。
+      if (Array.isArray(game.planned)) game.planned = game.planned.map(x => Array.isArray(x) ? normalizeFieldSlots(x) : x);
       for (let p of game.players) {
+        if (Array.isArray(p.field) && p.field.length) p.field = normalizeFieldSlots(p.field);
         p.usedMagicArmor = !!(p.usedMagicArmor ?? p.usedArmor); delete p.usedArmor;
         p.handSort = ['drawn', 'type', 'mp'].includes(p.handSort) ? p.handSort : 'drawn';
         p.handSortOrder = ['asc', 'desc'].includes(p.handSortOrder) ? p.handSortOrder : 'asc';

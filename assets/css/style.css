@@ -3137,3 +3137,17 @@ a {
 .challenge-builder-actions .primary-btn { margin-left: auto; }
 .challenge-stage-action { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 @media (max-width: 620px) { .challenge-stage-action { justify-content: flex-start; } }
+
+/* 出場位置スロット（左・中央・右） */
+.slot-preview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 13px; margin-bottom: 15px; }
+.slot-preview-cell { border: 1px solid #395975; border-radius: 12px; background: #152e42; padding: 10px 12px; text-align: center; min-width: 0; }
+.slot-preview-cell.empty { border-style: dashed; background: transparent; color: #536e82; }
+.slot-preview-cell small { display: block; font-size: 10px; letter-spacing: .12em; color: #86a7bb; margin-bottom: 4px; }
+.slot-preview-cell b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
+.slot-preview-controls { display: flex; justify-content: center; gap: 5px; }
+.slot-preview-controls button { border: 1px solid #42657b; background: #17384d; color: #bedae8; border-radius: 7px; padding: 4px 8px; font-size: 11px; cursor: pointer; }
+.slot-preview-controls button:disabled { opacity: .35; cursor: default; }
+.empty-slot span { display: block; margin-bottom: 4px; }
+.empty-field-slot .empty-slot { flex: 1; }
+.field-slot.drop-target > .empty-slot { outline: 2px dashed #7be5f0; outline-offset: 2px; }
+.empty-slot { align-content: center; }
