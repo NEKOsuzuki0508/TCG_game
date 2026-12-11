@@ -3,6 +3,7 @@
 const DECK_STORAGE_KEY = 'tcg_vivid_decks_v1';
 const DECK_ELEMENT_CARDS = ['ほのおカード', '葉っぱカード', '水カード', 'やみカード', '風カード', 'どくカード', 'ひかりカード'];
 const DECK_CARD_TYPES = ['1MP', '2MP', '3MP', ...DECK_ELEMENT_CARDS, ...SUPPORTS];
+const DECK_SUPPORT_CARDS = SUPPORTS.filter(name => name !== EXCEED_CARD); // 表示分類用。超過機構は特殊カードとして分けて数える（デッキ構成・検証は従来どおり）
 const DECK_CARD_TYPE_SET = new Set(DECK_CARD_TYPES);
 const DECK_CARD_INFO = {
     '1MP': '1MP分の技コスト', '2MP': '2MP分の技コスト', '3MP': '3MP分の技コスト',
@@ -106,8 +107,8 @@ function renderDeckEditor() {
     const res = validateDeckCounts(deckDraft), requirements = deckTeamRequirements(deckEditSide);
     const missing = requirements.filter(x => !deckDraft[x]);
     const totalStyle = res.total === 60 ? 'okay' : res.total > 60 ? 'too-many' : 'short';
-    const outline = `<div class="deck-summary"><div class="deck-number ${totalStyle}"><span>デッキ枚数</span><strong>${res.total}<em> / 60枚</em></strong><div class="deck-progress"><i style="width:${Math.min(res.total / 60 * 100, 100)}%"></i></div></div><div class="deck-summary-stat"><small>MP構成</small><b>${res.mp.join(' / ')}</b><span>1MP / 2MP / 3MP</span></div><div class="deck-summary-stat"><small>属性カード</small><b>${DECK_ELEMENT_CARDS.reduce((sum, n) => sum + deckDraft[n], 0)}枚</b><span>7属性から配分</span></div><div class="deck-summary-stat"><small>補助カード</small><b>${SUPPORTS.reduce((sum, n) => sum + deckDraft[n], 0)}枚</b><span>1ターンに1枚使用可能</span></div></div>`;
-    return `<section class="pagehead"><p class="eyebrow">60-CARD DECK WORKSHOP</p><h1>デッキ編成 <span>60枚を自由に構築</span></h1><p>キャラクターの6人編成とは別に、技の支払いに使うMP・特殊コストと補助カードを選びます。作成した構成は次の対戦開始時にシャッフルして使用します。</p></section>
+    const outline = `<div class="deck-summary"><div class="deck-number ${totalStyle}"><span>デッキ枚数</span><strong>${res.total}<em> / 60枚</em></strong><div class="deck-progress"><i style="width:${Math.min(res.total / 60 * 100, 100)}%"></i></div></div><div class="deck-summary-stat"><small>MP構成</small><b>${res.mp.join(' / ')}</b><span>1MP / 2MP / 3MP</span></div><div class="deck-summary-stat"><small>属性カード</small><b>${DECK_ELEMENT_CARDS.reduce((sum, n) => sum + deckDraft[n], 0)}枚</b><span>7属性から配分</span></div><div class="deck-summary-stat"><small>補助カード</small><b>${DECK_SUPPORT_CARDS.reduce((sum, n) => sum + deckDraft[n], 0)}枚</b><span>1ターンに1枚使用可能</span></div><div class="deck-summary-stat"><small>特殊カード</small><b>${deckDraft[EXCEED_CARD] || 0}枚</b><span>超過機構（補助枠とは別）</span></div></div>`;
+    return `<section class="pagehead"><p class="eyebrow">60-CARD DECK WORKSHOP</p><h1>デッキ編成 <span>60枚を自由に構築</span></h1><p>キャラクターの6人編成とは別に、技の支払いに使うMP・特殊コストと、補助カード・特殊カード（超過機構）を選びます。作成した構成は次の対戦開始時にシャッフルして使用します。</p></section>
  <section class="deck-toolbar panel"><div class="deck-side-switch"><button type="button" data-act="deckSide" data-side="0" class="${deckEditSide === 0 ? 'active' : ''}">青チーム <small>${deckSlots[0] ? 'カスタム' : '自動'}</small></button><button type="button" data-act="deckSide" data-side="1" class="${deckEditSide === 1 ? 'active' : ''}">赤 / AIチーム <small>${deckSlots[1] ? 'カスタム' : '自動'}</small></button></div><div class="deck-head-actions"><button type="button" class="small-outline" data-act="deckAuto">おすすめ配分</button><button type="button" class="small-outline" data-act="deckZero">すべて0枚</button></div></section>
  ${outline}
  ${deckNotice ? `<div class="notice" role="status">${escapeHTML(deckNotice)}</div>` : ''}
@@ -115,7 +116,8 @@ function renderDeckEditor() {
  ${missing.length ? `<div class="deck-warning"><b>技に必要なカードがありません：</b>${escapeHTML(missing.join('、'))}。このままでも保存できますが、該当する持ち技の発動には注意してください。</div>` : ''}
  <div class="deck-layout"><div class="deck-main"><section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">MANA</p><h2>MPカード</h2></div><small>1MP ≧ 2MP ≧ 3MP</small></div><div class="deck-list">${['1MP', '2MP', '3MP'].map(deckItem).join('')}</div></section>
  <section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SPECIAL COST</p><h2>特殊コストカード</h2></div><small>技の属性コスト</small></div><div class="deck-list">${DECK_ELEMENT_CARDS.map(deckItem).join('')}</div></section></div>
- <section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SUPPORT</p><h2>補助カード</h2></div><small>公式ルールの11種類</small></div><div class="deck-list">${SUPPORTS.map(deckItem).join('')}</div></section></div>
+ <div class="deck-main"><section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SUPPORT</p><h2>補助カード</h2></div><small>公式ルールの11種類</small></div><div class="deck-list">${DECK_SUPPORT_CARDS.map(deckItem).join('')}</div></section>
+ <section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SPECIAL</p><h2>特殊カード</h2></div><small>補助カードとは別枠</small></div><div class="deck-list">${[EXCEED_CARD].map(deckItem).join('')}</div></section></div></div>
  <section class="panel deck-save-panel"><div class="deck-save-info"><h2>${sideLabel(deckEditSide)}に適用</h2><p>「保存する」で、このチームの60枚をブラウザに保存します。現在進行中の対戦にある山札・手札は変更されません。</p><p class="muted">カスタム未登録時は、選んだキャラクターの持ち技から作ったデッキを自動使用します。</p></div><div class="deck-save-actions"><button class="primary-btn" data-act="deckSave" ${res.valid ? '' : 'disabled'}>この60枚を保存する</button><button class="small-outline" data-act="deckCopy" ${res.valid ? '' : 'disabled'}>もう一方のチームへコピー</button><button class="small-outline" data-act="deckReset">自動編成に戻す</button></div></section>
  <section class="panel deck-transfer"><h2>デッキをバックアップ・復元</h2><p>青・赤両方の保存デッキをJSONとして書き出せます。別のブラウザに移す場合も使用できます。</p><div class="deck-transfer-actions"><button class="small-outline" data-act="deckExport">デッキをJSONで保存</button><label class="file-button">JSONを読み込む<input type="file" accept=".json,application/json" data-act="deckImportFile" hidden></label></div></section>`;
 }
