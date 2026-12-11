@@ -34,7 +34,7 @@ const escapeHTML = t => String(t ?? '').replace(/[&<>"']/g, c => ESCAPE_HTML_MAP
 const rand = n => Math.floor(Math.random() * n);
 const roll = p => Math.random() < p;
 const shuffled = a => { let r = a.slice(); for (let i = r.length - 1; i > 0; i--) { const k = rand(i + 1);[r[i], r[k]] = [r[k], r[i]] } return r };
-let config = { mode: 'ai', aiDifficulty: 'easy', ruleMode: 'official', picks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(), FORMATIONS.find(f => f.key === 'mag').ids.slice()], casualPicks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(0, 3), FORMATIONS.find(f => f.key === 'mag').ids.slice(0, 3)], activeSide: 0, view: 'battle', showDetails: null, editorSide: null };
+let config = { mode: 'ai', aiDifficulty: 'easy', ruleMode: 'official', picks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(), FORMATIONS.find(f => f.key === 'mag').ids.slice()], casualPicks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(0, 3), FORMATIONS.find(f => f.key === 'mag').ids.slice(0, 3)], activeSide: 0, view: 'battle', showDetails: null, editorSide: null, challengePicks: null };
 let game = null; let selected = null; let waiting = false; let lastOutcome = ''; let sacrificeResolver = null;
 const LSKEY = 'tcg_vivid_state_v2';
 const CHALLENGE1_PROGRESS_KEY = 'tcg_challenge1_progress_v1';
@@ -1012,12 +1012,12 @@ function startAssist(side, name, target) {
   finishSupportPrompt(); render(); persist()
 }
 function targetOfAssist(name) { return ['いずみのみず', 'にがいお茶', 'つちのかたまり', 'かみなりのたね', 'かんぽうゼリー', '市販結界装置'].includes(name) ? 'ally' : 'none' }
-function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official' })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
+function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: Array.isArray(config.challengePicks) ? config.challengePicks.slice() : null })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
 function persist() { if (!game) return; try { localStorage.setItem(LSKEY, JSON.stringify(game)) } catch (e) { } }
 function restore() {
   try {
     let c = JSON.parse(localStorage.getItem('tcg_vivid_config') || 'null');
-    if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official' };
+    if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: Array.isArray(c.challengePicks) && c.challengePicks.every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks.slice() : null };
     let saved = JSON.parse(localStorage.getItem(LSKEY) || 'null');
     if (saved?.players?.length === 2 && ['select', 'acting', 'handoff', 'ended'].includes(saved.phase)) {
       game = saved;

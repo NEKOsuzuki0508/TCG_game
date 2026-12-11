@@ -3126,3 +3126,12 @@ a {
 .delayed-effects { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 10px 0; padding: 10px 14px; border: 1px solid #755a33; border-radius: 10px; background: #2b2419; color: #f1d9a5; font-size: .88rem; }
 .delayed-effects b { color: #ffe6aa; }
 .delayed-effects span { color: #e2d4b9; }
+
+/* チャレンジ独自編成 */
+.challenge-formation-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.challenge-selected { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.challenge-chip { cursor: pointer; font: inherit; }
+.challenge-chip:hover { border-color: #6be5da; }
+.challenge-chip-empty { opacity: .45; }
+.challenge-builder-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.challenge-builder-actions .primary-btn { margin-left: auto; }
