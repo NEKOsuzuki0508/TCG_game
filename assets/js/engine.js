@@ -22,7 +22,7 @@ const HERO_MAP = Object.fromEntries(CARD_DATA.map(c => [c.id, c]));
 const TARG = { 1100:['enemy'],1101:['enemy'],1102:['enemy'],1103:['enemy'],1104:['ally'],1105:['enemy'],1106:['enemy'],1107:['enemy'],1108:['enemy'],1109:['enemy'],1110:['ally'],1111:['enemy'],1112:['enemy'],1113:['enemy'],1114:['enemy'],1115:['enemy'],1116:['enemy'],1117:['none'],1118:['enemy'],1119:['enemy'],1120:['enemy'],1121:['enemy'],1122:['enemy'],1123:['enemy'],1124:['enemy'],1125:['enemy'],1126:['none'],1127:['enemy'],1128:['ally'],1129:['enemy'],1130:['enemy'],1131:['enemy'],1132:['enemy'],1133:['enemy'],1134:['none'],1135:['enemy'], 1000: ['enemy'], 1001: ['enemy'], 1002: ['enemy'], 1003: ['enemy'], 1004: ['ally'], 1005: ['enemy'], 1006: ['enemy'], 1007: ['enemy'], 1008: ['enemy'], 1009: ['enemy'], 1010: ['ally'], 1011: ['enemy'], 1012: ['enemy'], 1013: ['enemy'], 1014: ['enemy'], 1015: ['enemy'], 1016: ['enemy'], 1017: ['none'], 1018: ['enemy'], 1019: ['enemy'], 1020: ['enemy'], 1021: ['enemy'], 1022: ['enemy'], 1023: ['enemy'], 1024: ['enemy'], 1025: ['enemy'], 1026: ['none'], 1027: ['enemy'], 1028: ['ally'], 1029: ['enemy'], 1030: ['enemy'], 1031: ['enemy'], 1032: ['enemy'], 1033: ['enemy'], 1034: ['none'], 1035: ['enemy'] };
 TARG[1210]=['ally']; TARG[1228]=['ally'];
 const HELP = {
-  'いずみのみず': '味方1人のHP+30', 'にがいお茶': '味方1人の次の攻撃ダメージ+30（出場ターン）', 'つちのかたまり': '味方1人のぼうぎょ+30（出場ターン）', 'かみなりのたね': '味方1人のすばやさ+30（出場ターン）', 'かんぽうゼリー': '味方1人の状態異常を1つ解除', '流れる魔力': '味方の技必要MP−1（出場ターン）', '止められた魔力': '敵の技必要MP+1（出場ターン）', 'まほうの甲冑': '味方フィールド全員が敵の攻撃を防ぐ（出場ターン・1戦1回）', 'ひらめきの一手': '手札を1枚捨て、1枚引く', 'ヒメアオホノカ': '出場から5ターン以内に使用：味方フィールド全員のHP+10', '市販結界装置': '味方のキャラクター1人を選ぶ。そのキャラクターが次に受ける攻撃を防ぐ。ただし、その攻撃がやみカードを用いる攻撃の場合、ダメージ半減にとどまる。', [EXCEED_CARD]: 'ターン開始時に手札または捨て札から発動。対象はゲーム中1回まで。4つの効果から1つを選ぶ。'
+  'いずみのみず': '味方1人のHP+30', 'にがいお茶': '味方1人の次の攻撃ダメージ+30（出場ターン）', 'つちのかたまり': '味方1人のぼうぎょ+30（出場ターン）', 'かみなりのたね': '味方1人のすばやさ+30（出場ターン）', 'かんぽうゼリー': '味方1人の状態異常を1つ解除', '流れる魔力': '味方の技必要MP−1（出場ターン）', '止められた魔力': '敵の技必要MP+1（出場ターン）', 'まほうの甲冑': '味方フィールド全員が敵の攻撃を防ぐ（出場ターン・1戦1回）', 'ひらめきの一手': '手札を1枚捨て、1枚引く', 'ヒメアオホノカ': '出場から5ターン以内に使用：味方フィールド全員のHP+10', '市販結界装置': '味方のキャラクター1人を選ぶ。そのキャラクターが次に受ける攻撃を防ぐ。ただし、その攻撃がやみカードを用いる攻撃の場合、ダメージ半減にとどまる。', [EXCEED_CARD]: 'ターン開始時に手札または捨て札から発動。対象はゲーム中1回まで。超排撃・吸転換・賦活醒から1つを選ぶ。どれを選んでも共通効果（次のターン、HP以外の全ステータス0・行動不可・ベンチへ戻れない）が必ず発動する。'
 };
 const AI_ACTION_DELAY_MS = 1400;
 const ACTION_REVEAL_DELAY_MS = 450;
@@ -602,7 +602,7 @@ function finishExceedPrompt() {
 }
 function activateExceedCard(source, targetUid, mode) {
   const prompt = game && game.exceedPrompt;
-  if (!prompt || !['hand', 'discard'].includes(source) || !['common', 'reject', 'convert', 'liberate'].includes(mode)) return;
+  if (!prompt || !['hand', 'discard'].includes(source) || !['reject', 'convert', 'liberate'].includes(mode)) return;
   const side = prompt.side, p = game.players[side], target = p.team.find(h => h.uid === targetUid);
   const pile = source === 'hand' ? p.hand : p.discard, idx = pile.indexOf(EXCEED_CARD);
   if (idx < 0 || !target || target.hp <= 0 || !field(side).some(h => h.uid === target.uid)) return;
@@ -610,10 +610,10 @@ function activateExceedCard(source, targetUid, mode) {
   if (used.includes(target.uid)) return;
   if (source === 'hand') { p.hand.splice(idx, 1); p.discard.push(EXCEED_CARD); }
   used.push(target.uid);
-  if (mode === 'common') {
-    target.exceedPenaltyTurn = game.turn + 1;
-    log('超過機構：' + target.name + 'に共通効果。次のターン、HP以外の全ステータス0・行動不可・ベンチへ戻れない');
-  } else if (mode === 'reject') {
+  // 共通効果は選択効果によらず必ず発動する
+  target.exceedPenaltyTurn = game.turn + 1;
+  log('超過機構：' + target.name + 'に共通効果。次のターン、HP以外の全ステータス0・行動不可・ベンチへ戻れない');
+  if (mode === 'reject') {
     target.exceedRejectTurn = game.turn;
     log('超過機構：' + target.name + 'に超排撃（リジェクト）。このターン、持ち技の効果を2回解決する');
   } else if (mode === 'convert') {
@@ -1014,10 +1014,12 @@ async function resolveRiyohoCard(cardName, targetUid) {
   let target = targetUid ? game.players.flatMap(x => x.team).find(x => x.uid === targetUid) : null;
   if (cardName === EXCEED_CARD) {
     const used = game.exceedUsedTargets[side] || (game.exceedUsedTargets[side] = []);
-    if (!target || target.hp <= 0 || !field(side).some(x => x.uid === target.uid) || used.includes(target.uid) || !['common', 'reject', 'convert', 'liberate'].includes(q.variableMode)) return;
+    if (!target || target.hp <= 0 || !field(side).some(x => x.uid === target.uid) || used.includes(target.uid) || !['reject', 'convert', 'liberate'].includes(q.variableMode)) return;
     p.hand.splice(at, 1); p.discard.push(cardName); q.variableCardUsed = true; used.push(target.uid);
-    if (q.variableMode === 'common') target.exceedPenaltyTurn = game.turn + 1;
-    else if (q.variableMode === 'reject') target.exceedRejectTurn = game.turn;
+    // 共通効果は選択効果によらず必ず発動する
+    target.exceedPenaltyTurn = game.turn + 1;
+    log('超過機構：' + target.name + 'に共通効果。次のターン、HP以外の全ステータス0・行動不可・ベンチへ戻れない');
+    if (q.variableMode === 'reject') target.exceedRejectTurn = game.turn;
     else if (q.variableMode === 'convert') { target.exceedConvertTurn = game.turn; target.exceedConvertDamage = 0 }
     else { target.hp = target.maxHp; target.exceedLiberate = { turn: game.turn, stats: { attack: stat(target, 'attack') * 2, defense: stat(target, 'defense') * 2, speed: stat(target, 'speed') * 2 } } }
     log(`りようほう：${cardName}の${q.variableMode}効果を${target.name}に適用`); persist(); render(); return;
