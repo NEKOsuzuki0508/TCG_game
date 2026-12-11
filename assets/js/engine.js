@@ -41,7 +41,11 @@ let config = { mode: 'ai', aiDifficulty: 'easy', ruleMode: 'official', picks: [F
 let game = null; let selected = null; let waiting = false; let lastOutcome = ''; let sacrificeResolver = null;
 const LSKEY = 'tcg_vivid_state_v2';
 const CHALLENGE1_PROGRESS_KEY = 'tcg_challenge1_progress_v1';
-const CHALLENGE1_ORDER = ['counter', 'spread', 'burn', 'status', 'mag', 'combo'];
+// Lv.1ステージ順（2026-12-12変更）: 燃焼→連撃→反撃→状態異常→拡散→磁気。
+// 進行状況はステージ番号で保存されるため、旧順序の記録は編成キー経由で新番号へ移行する。
+const CHALLENGE1_ORDER = ['burn', 'combo', 'counter', 'status', 'spread', 'mag'];
+const CHALLENGE1_ORDER_V1 = ['counter', 'spread', 'burn', 'status', 'mag', 'combo'];
+const CHALLENGE1_ORDER_VERSION = 2;
 let challengeRunStage = null;
 let challengeRunLevel = 'challenge1';
 const CHALLENGE2_PROGRESS_KEY = 'tcg_challenge2_progress_v1';
@@ -82,10 +86,15 @@ let challengeCloudRevision = null;
 let challengeCloudReady = false;
 let challengeCloudQueue = Promise.resolve();
 function cleanChallenge1Progress(progress) {
-  const completed = Array.isArray(progress?.completed)
+  let completed = Array.isArray(progress?.completed)
     ? progress.completed.filter(x => Number.isInteger(x) && x >= 0 && x < CHALLENGE1_ORDER.length)
     : [];
-  return { completed: [...new Set(completed)].sort((a,b)=>a-b), updatedAt: Number(progress?.updatedAt || Date.now()) };
+  // orderVersion が無い記録は旧ステージ順（反撃→拡散→燃焼→状態異常→磁気→連撃）の
+  // 番号なので、突破済み編成が同じになるよう新順序の番号へ変換する。
+  if (progress?.orderVersion !== CHALLENGE1_ORDER_VERSION) {
+    completed = completed.map(i => CHALLENGE1_ORDER.indexOf(CHALLENGE1_ORDER_V1[i])).filter(i => i >= 0);
+  }
+  return { completed: [...new Set(completed)].sort((a,b)=>a-b), updatedAt: Number(progress?.updatedAt || Date.now()), orderVersion: CHALLENGE1_ORDER_VERSION };
 }
 function getChallenge1Progress() {
   try {
@@ -106,7 +115,12 @@ async function syncChallenge1ProgressFromCloud() {
     challengeCloudRevision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
     if (remote.data && typeof remote.data === 'object' && Array.isArray(remote.data.completed)) {
       // Once a cloud record exists, it is authoritative across devices.
-      writeChallenge1ProgressLocal(remote.data);
+      const migrated = writeChallenge1ProgressLocal(remote.data);
+      if (remote.data.orderVersion !== CHALLENGE1_ORDER_VERSION) {
+        // 旧ステージ順のクラウド記録を新番号へ移行して書き戻す。
+        const saved = await accountSaveChallengeProgress('challenge1', migrated, challengeCloudRevision);
+        challengeCloudRevision = saved.revision;
+      }
     } else {
       // Migrate progress already present in this browser on the first cloud login.
       const local = getChallenge1Progress();
@@ -140,7 +154,8 @@ function queueChallenge1CloudSave(progress, replace = false) {
         const latest = await accountGetChallengeProgress('challenge1');
         challengeCloudRevision = latest.revision || 0;
         if (!replace && Array.isArray(latest.data?.completed)) {
-          data = cleanChallenge1Progress({ completed: latest.data.completed.concat(snapshot.completed) });
+          // latest が旧ステージ順の記録でも正しく合流できるよう、先に移行してから結合する。
+          data = cleanChallenge1Progress({ completed: cleanChallenge1Progress(latest.data).completed.concat(snapshot.completed), orderVersion: CHALLENGE1_ORDER_VERSION });
           writeChallenge1ProgressLocal(data);
         }
         const saved = await accountSaveChallengeProgress('challenge1', data, challengeCloudRevision);

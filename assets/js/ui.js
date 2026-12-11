@@ -152,8 +152,8 @@ function refreshChallengeBuilderDom() {
 }
 function renderChallenge1() {
     const progress = getChallenge1Progress();
-    const labels = ['反撃', '拡散', '燃焼', '状態異常', '磁気', '連撃'];
-    const desc = ['反撃編成との対戦', '拡散編成との対戦', '燃焼編成との対戦', '状態異常編成との対戦', '磁気波動編成との対戦', '連撃編成との対戦'];
+    const labels = ['燃焼', '連撃', '反撃', '状態異常', '拡散', '磁気'];
+    const desc = ['燃焼編成との対戦', '連撃編成との対戦', '反撃編成との対戦', '状態異常編成との対戦', '拡散編成との対戦', '磁気波動編成との対戦'];
     const unlocked = i => i === 0 || progress.completed.includes(i - 1);
     const next = labels.findIndex((_, i) => unlocked(i) && !progress.completed.includes(i));
     return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1" class="on"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 1</p><h1>チャレンジクエスト <span>Lv.1</span></h1><p>6つの編成と順番に対戦します。勝利すると次の編成が解放され、ログイン中は進行状況をクラウドに同期し、未ログイン時はこのブラウザに保存します。</p></section>
