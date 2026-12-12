@@ -131,9 +131,9 @@ function challenge2StatBonus(h,s){
 function challenge2DamageBonus(actor,target,options={}){if(!actor||!target)return 0;const side=ownerOf(actor);let bonus=c2Alive(side,1219)&&c2Debilitated(target)?15:0;if(c2Has(side,1216)&&/ギガディフュージョン/.test(options.name||''))bonus+=10;return bonus;}
 function challenge2HalfDamage(amount){return Math.max(0,Math.ceil(Math.max(0,Number(amount)||0)/10)*5);}
 function challenge2DamageReduce(actor,target,amount){
-  if(!target||amount<=0)return amount;
-  if((target.halfDamageUntil||0)>=game.turn)amount=challenge2HalfDamage(amount);
-  if((target.skillDamageReduceUntil||-1)>=game.turn)amount=Math.max(0,amount-10);
+  // halfDamageUntil（被ダメージ半減）とskillDamageReduceUntil（被ダメージ-10）は
+  // enemy1100DamageReduceが全番台共通で1回だけ適用する。ここでも適用すると
+  // 半減が二重（約1/4）・-10が二重になるため、ここでは何もしない。
   return amount;
 }
 function challenge2OnSkillCast(actor,target){
@@ -168,7 +168,7 @@ async function challenge2AfterNormal(actor,target){
   if(actor.id===1232&&!actor.c2NormalTraitUsed&&!actor.c2ExtraNormalActive&&target&&target.hp>0){
     actor.c2NormalTraitUsed=true;
     if(roll(.5)){actor.c2ExtraNormalActive=true;log('ビスコット「ストリングエアショー」：追加通常攻撃');
-      for(let i=0;i<3&&target.hp>0;i++)await damage(actor,target,Math.round(stat(actor,'attack')*.35/10)*10,0,{normal:true,name:'追加通常攻撃'});
+      for(let i=0;i<3&&target.hp>0;i++)await damage(actor,target,Math.round(stat(actor,'attack')*.35/10)*10,0,{normal:true,comboHits:3,name:'追加通常攻撃'});
       actor.c2ExtraNormalActive=false;
     }
   }
@@ -210,7 +210,7 @@ async function challenge2SkillEffect(h,i,t){
   const fixed=(target,n,label=sk.name)=>c2True(h,target,n,label);
   switch(id){
     case 1200:{await hit(t,80);const pool=field(1-side);for(let k=0;k<3&&pool.length;k++)c2Mark(pool[rand(pool.length)],1,c2MagneticPower(h));break;}
-    case 1201:{let x=foes.filter(x=>x.marks>0).sort((a,b)=>b.marks-a.marks)[0]||t;for(let k=0;k<2&&x&&x.hp>0;k++)await hit(x,25);if(x&&x.hp>0)challenge2Burst(x,h);break;}
+    case 1201:{let x=foes.filter(x=>x.marks>0).sort((a,b)=>b.marks-a.marks)[0]||t;for(let k=0;k<2&&x&&x.hp>0;k++)await hit(x,25,0,{comboHits:2});if(x&&x.hp>0)challenge2Burst(x,h);break;}
     case 1202:await hit(t,90);if(t.hp>0)c2Mark(t,1,c2MagneticPower(h));break;
     case 1203:await hit(t,60);for(const x of foes.slice())if(x.marks)challenge2Burst(x,h);break;
     case 1204:{for(const x of game.players[side].team)heal(x,30);const cureTarget=game.players[side].team.filter(x=>x.hp>0&&(x.sleep||x.burn||x.poison||x.confusion||x.charm)).sort((a,b)=>(b.maxHp-b.hp)-(a.maxHp-a.hp))[0]||allies[0];if(cureTarget)cure(cureTarget);if(t&&t.hp>0)c2Mark(t,1,c2MagneticPower(h));break;}
@@ -239,12 +239,12 @@ async function challenge2SkillEffect(h,i,t){
     case 1227:{const was=!!t.combustion;await hit(t,90);if(was){t.combustion=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
     case 1228:heal(t,20);{const pool=field(1-side).filter(x=>!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)]);}break;
     case 1229:await hit(t,100,0,{trueOnly:!!t?.combustion});break;
-    case 1230:for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30);break;
+    case 1230:for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30,0,{comboHits:3});break;
     case 1231:await hit(t,stat(h,'attack'));if(game.players[side].attacks>1&&t.hp>0)fixed(t,30,'ソニックストライク追加');break;
-    case 1232:for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,40+k*15);break;
+    case 1232:for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,40+k*15,0,{comboHits:3});break;
     case 1233:await hit(t,stat(h,'attack'));if(t.hp>0)fixed(t,game.players[side].attacks*10,'ソニックブレット追撃');break;
     case 1234:{const prior=game.players[side].attacks>0;for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(prior&&x.hp>0)fixed(x,20,'クラスターボム追加');}break;}
-    case 1235:{const count=game.players[side].attacks>=3?3:2;for(let k=0;k<count&&t&&t.hp>0;k++)await hit(t,40);break;}
+    case 1235:{const count=game.players[side].attacks>=3?3:2;for(let k=0;k<count&&t&&t.hp>0;k++)await hit(t,40,0,{comboHits:count});break;}
     default:return await executeImportedSkill(h,i,t);
   }
   return false;

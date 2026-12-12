@@ -204,7 +204,7 @@ async function restoredSkillEffect(h, i, t) {
     const hit = async (p, b = 0, who = t, opts = {}) => who && who.hp > 0 ? damage(h, who, opts.trueOnly ? 0 : p, opts.trueOnly ? p + b : b, { name: skill.name, ...opts }) : 0;
     const trueHit = async (p, who = t) => hit(p, 0, who, { trueOnly: true });
     switch (id) {
-        case 1000: for (let i = 0; i < 2 && t.hp > 0; i++)await hit(30); break;
+        case 1000: for (let i = 0; i < 2 && t.hp > 0; i++)await hit(30, 0, t, { comboHits: 2 }); break;
         case 1001: await hit(50); burst(t, 0, h); break;
         case 1002: await hit(40); if (t.hp > 0) magnet(t, 1, true); break;
         case 1003: await hit(50); burst(t, 0, h); break;
@@ -236,10 +236,10 @@ async function restoredSkillEffect(h, i, t) {
         case 1029: await hit(80, 0, t, { trueOnly: !!t.combustion }); break;
         case 1030: await hit(60); break;
         case 1031: await hit(50, game.players[side].attacks > 0 ? 15 : 0); break;
-        case 1032: for (let i = 0; i < 3 && t.hp > 0; i++)await hit(15 + i * 10); break;
+        case 1032: for (let i = 0; i < 3 && t.hp > 0; i++)await hit(15 + i * 10, 0, t, { comboHits: 3 }); break;
         case 1033: await hit(50, 0); if (t.hp > 0) sourceTrue(h, t, game.players[side].attacks * 5, 'メイメイ「ソニックブレット」'); break;
         case 1034: { const prior = game.players[side].attacks > 0; for (const x of en.slice()) { await hit(40, 0, x); if (prior && x.hp > 0) sourceTrue(h, x, 10, 'オルガ・追加爆撃'); } break; }
-        case 1035: { const n = game.players[side].attacks >= 3 ? 3 : 2; for (let i = 0; i < n && t.hp > 0; i++)await hit(30); break; }
+        case 1035: { const n = game.players[side].attacks >= 3 ? 3 : 2; for (let i = 0; i < n && t.hp > 0; i++)await hit(30, 0, t, { comboHits: n }); break; }
         default: return sourceManualSkill(h, i, t);
     }
     return false;
@@ -405,7 +405,7 @@ async function enemy1100AfterNormal(actor,target) {
         actor.enemyExtraNormal=true;
         actor.normalActionId=(actor.normalActionId||0)+1;
         log('ビスコット「ストリングエアショー」：追加通常攻撃');
-        if(actor.combo35){for(let i=0;i<3&&target.hp>0;i++)await damage(actor,target,Math.round(stat(actor,'attack')*.35/10)*10,0,{normal:true,name:'追加通常攻撃'});}
+        if(actor.combo35){for(let i=0;i<3&&target.hp>0;i++)await damage(actor,target,Math.round(stat(actor,'attack')*.35/10)*10,0,{normal:true,comboHits:3,name:'追加通常攻撃'});}
         else await damage(actor,target,stat(actor,'attack'),0,{normal:true,name:'追加通常攻撃'});
         actor.enemyExtraNormal=false;
     }
@@ -486,7 +486,7 @@ async function enemy1100SkillEffect(h,i,t) {
     case 1100:{await hit(t,80);const pool=field(1-side);for(let k=0;k<2&&pool.length;k++)magnet(pool[rand(pool.length)],1,true);break;}
     case 1101:{
         const pool=foes.filter(x=>x.marks>0);if(pool.length)t=pool.sort((a,b)=>b.marks-a.marks)[0];
-        for(let k=0;k<2&&t&&t.hp>0;k++)await hit(t,25);
+        for(let k=0;k<2&&t&&t.hp>0;k++)await hit(t,25,0,{comboHits:2});
         if(t&&t.hp>0)burst(t,0,h);
         break;
     }
@@ -528,12 +528,12 @@ async function enemy1100SkillEffect(h,i,t) {
     case 1127:{const wasBurning=!!t.combustion;await hit(t,80);if(wasBurning){t.combustion=0;t.combustionDamage=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
     case 1128: heal(t,20);{const pool=field(1-side).filter(x=>!x.combustion);if(pool.length)enemy1100GiveBurn(pool[rand(pool.length)]);}break;
     case 1129: await hit(t,100,0,{ignoreDefense:!!t?.combustion});break;
-    case 1130: for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30);break;
+    case 1130: for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30,0,{comboHits:3});break;
     case 1131: await hit(t,stat(h,'attack'));if(game.players[side].attacks>1&&t.hp>0)fixed(t,30,'ソニックストライク追加');break;
-    case 1132: for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30+k*15);break;
+    case 1132: for(let k=0;k<3&&t&&t.hp>0;k++)await hit(t,30+k*15,0,{comboHits:3});break;
     case 1133: await hit(t,stat(h,'attack'));if(t.hp>0)fixed(t,game.players[side].attacks*10,'ソニックブレット追撃');break;
     case 1134:{const prior=game.players[side].attacks>0;for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(prior&&x.hp>0)fixed(x,20,'クラスターボム追加');}break;}
-    case 1135:{const count=game.players[side].attacks>=3?3:2;for(let k=0;k<count&&t&&t.hp>0;k++)await hit(t,40);break;}
+    case 1135:{const count=game.players[side].attacks>=3?3:2;for(let k=0;k<count&&t&&t.hp>0;k++)await hit(t,40,0,{comboHits:count});break;}
     default:return true;
     }
     return false;

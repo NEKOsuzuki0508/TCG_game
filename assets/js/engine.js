@@ -372,9 +372,14 @@ async function damage(actor, target, power, bonusTrue = 0, options = {}) {
   let defensePower = stat(target, 'defense');
   if (!options.trueOnly && traitNameOf(actor) === 'きたかぜこぞう' && roll(.2)) { defensePower -= 20; log(`とくせい：${actor.name}「きたかぜこぞう」で${target.name}のぼうぎょ−20（この攻撃のみ。発動後に元に戻る）`) }
   const attackPower = power + bonus;
-  const minimumHit = !options.trueOnly && !options.ignoreDefense && attackPower <= defensePower;
-  let base = options.trueOnly ? 0 : options.ignoreDefense ? attackPower : (minimumHit ? 10 : attackPower - defensePower);
-  if (minimumHit) log(`最低ダメージ保証：${actor.name}の攻撃威力${attackPower} ≦ ${target.name}のぼうぎょ${defensePower} → 確定10ダメージ（完全無効化以外は軽減後も保証）`);
+  // 連撃（35%×3回）は1回の通常攻撃を3分割したもの。ぼうぎょを各発で全額引くと
+  // 賦活醒で攻撃が2倍になっても最低10×3に潰れるため、ぼうぎょは3発で1回分として割る。
+  // ただし1発あたり最低10の保証は従来どおり残す。
+  const comboHits = options.comboHits > 1 ? options.comboHits : 1;
+  const effectiveDefense = comboHits > 1 ? Math.ceil(defensePower / comboHits) : defensePower;
+  const minimumHit = !options.trueOnly && !options.ignoreDefense && attackPower - effectiveDefense <= (comboHits > 1 ? 10 : 0);
+  let base = options.trueOnly ? 0 : options.ignoreDefense ? attackPower : (minimumHit ? 10 : attackPower - effectiveDefense);
+  if (minimumHit) log(comboHits > 1 ? `最低ダメージ保証：${actor.name}の連撃1発の威力${attackPower}（ぼうぎょ${defensePower}を${comboHits}発で分割）→ 確定10ダメージ（完全無効化以外は軽減後も保証）` : `最低ダメージ保証：${actor.name}の攻撃威力${attackPower} ≦ ${target.name}のぼうぎょ${defensePower} → 確定10ダメージ（完全無効化以外は軽減後も保証）`);
   if (typeof sourceExtraTrue === 'function') bonusTrue += sourceExtraTrue(actor, target, side, bonusTrue) || 0;
   let amount = base + bonusTrue; if (options.trueOnly) amount = bonusTrue; if(options.fixedDamage&&typeof challenge2FixedDamageBonus==='function')amount=challenge2FixedDamageBonus(actor,target,amount,options.name,false); amount+=(actor.attackDamageBonus||0); if(typeof enemy1100AttackBonus==='function')amount+=enemy1100AttackBonus(actor,target); if(typeof challenge2DamageBonus==='function')amount+=challenge2DamageBonus(actor,target,options)||0;
   game.players[side].attacks++;
@@ -446,7 +451,7 @@ function finish(winner) {
 }
 function startMatch() {
   game = { mode: config.mode, ruleMode: config.ruleMode === 'casual' && !Number.isInteger(challengeRunStage) ? 'casual' : 'official', aiDifficulty: config.aiDifficulty || 'easy', challenge: Number.isInteger(challengeRunStage) ? { id: challengeRunLevel, stage: challengeRunStage, formation: (challengeRunLevel==='challenge2'?CHALLENGE2_ORDER:CHALLENGE1_ORDER)[challengeRunStage], progressRecorded: false } : null, phase: 'select', turn: 0, players: [makePlayer(0), makePlayer(1)], exceedUsedTargets: [[], []], delayedEffects: [], log: [], counterThisTurn: [0, 0], planned: [null, null], currentSelectSide: 0, order: [], current: null, winner: null, pendingDeathTraits: [], actionNameCharLog: [], lastSkillSpecial: [], lastSkillNameBySide: [], lastSpecialUsedBySide: [[], []] };
-  for (let side = 0; side < 2; side++) { if (validateDeckArray(deckSlots[side])) log(`${side ? '赤' : '青'}：保存済みの60枚カスタムデッキを使用`); draw(side, 5); }
+  for (let side = 0; side < 2; side++) { if (Number.isInteger(challengeRunStage)) { if (side === 0 && typeof challengeDeck !== 'undefined' && validateDeckArray(challengeDeck)) log('青：チャレンジ専用の60枚カスタムデッキを使用'); } else if (validateDeckArray(deckSlots[side])) log(`${side ? '赤' : '青'}：保存済みの60枚カスタムデッキを使用`); draw(side, 5); }
   for (let side = 0; side < 2; side++)for (let h of game.players[side].team) { let tr = HERO_MAP[h.id]?.traitEffect; if (tr === 'opening_draw') draw(side, 1) }
   if (typeof sourceStartMatch === 'function') sourceStartMatch(); if(typeof enemy1100StartMatch==='function')enemy1100StartMatch(); if(typeof challenge2StartMatch==='function')challenge2StartMatch();
   beginRound(); config.view = 'battle'; render()
@@ -740,7 +745,7 @@ async function actNormal(h, target) {
   h.c2NormalTraitUsed=false;h.c2ExtraNormalActive=false;h.c2EmmaTraitUsed=false;h.c2MiyaMarkTriggered=false;h.c2MiyaExtraMarkTriggered=false; if (h.banAttackTurn === game.turn) { log(`${h.name}は攻撃制限中のため通常攻撃できない`); endAction(h); return } waiting = true; selected = null; let s = ownerOf(h); game.actionBanner = { side: s, actorUid: h.uid, actorName: h.name, skillName: '通常攻撃', description: 'コスト不要。こうげき値と相手のぼうぎょ値をもとにダメージを計算します。', status: '発動中', resultLines: [] }; log(`${s ? '赤' : '青'} ${h.name}：通常攻撃`); game.actionNameCharLog = game.actionNameCharLog || []; game.actionNameCharLog.push({ side: s, length: kanaCount('通常攻撃') }); render(); persist(); await pause(ACTION_REVEAL_DELAY_MS);
   const normalHit = async () => {
     let count = h.combo35 || HERO_MAP[h.id]?.traitEffect === 'triple35' ? 3 : 1, power = count === 3 ? Math.round(stat(h, 'attack') * .35 / 10) * 10 : stat(h, 'attack');
-    for (let i = 0; i < count; i++) { if (target.hp <= 0) break; await damage(h, target, power, 0, { normal: true, name: '通常攻撃 ' + (count > 1 ? `${i + 1}/${count}` : '') }); if (game.phase === 'ended') break }
+    for (let i = 0; i < count; i++) { if (target.hp <= 0) break; await damage(h, target, power, 0, { normal: true, comboHits: count, name: '通常攻撃 ' + (count > 1 ? `${i + 1}/${count}` : '') }); if (game.phase === 'ended') break }
   }
   h.normalActionId = (h.normalActionId || 0) + 1; await normalHit(); if (baseCardId(h) === 1032 && claim(h, 'extraNormal') && roll(.3) && target.hp > 0 && game.phase !== 'ended') { log('ビスコット：飛翔の連打が追加発動'); h.normalActionId++; await normalHit() }
   if (game.actionBanner?.actorUid === h.uid) { game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 5).reverse(); render(); persist(); await pause(ACTION_RESULT_DELAY_MS) } waiting = false; endAction(h)
@@ -933,7 +938,7 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
       const triple = attacker.combo35 || HERO_MAP[attacker.id]?.traitEffect === 'triple35';
       const hits = triple ? 3 : 1, power = triple ? Math.round(stat(attacker, 'attack') * .35 / 10) * 10 : stat(attacker, 'attack');
       log(`だいこんせん：${attacker.name} → ${victim.name}（通常攻撃${hits > 1 ? '3連撃' : ''}）`);
-      for (let n = 0; n < hits && victim.hp > 0 && game.phase !== 'ended'; n++) await damage(attacker, victim, power, 0, { normal: true, name: `だいこんせん・通常攻撃${hits > 1 ? ` ${n + 1}/${hits}` : ''}` });
+      for (let n = 0; n < hits && victim.hp > 0 && game.phase !== 'ended'; n++) await damage(attacker, victim, power, 0, { normal: true, comboHits: hits, name: `だいこんせん・通常攻撃${hits > 1 ? ` ${n + 1}/${hits}` : ''}` });
     }
     return false;
   }
@@ -1083,12 +1088,15 @@ function startAssist(side, name, target) {
   finishSupportPrompt(); render(); persist()
 }
 function targetOfAssist(name) { return ['いずみのみず', 'にがいお茶', 'つちのかたまり', 'かみなりのたね', 'かんぽうゼリー', '市販結界装置'].includes(name) ? 'ally' : 'none' }
-function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: Array.isArray(config.challengePicks) ? config.challengePicks.slice() : null })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
+// チャレンジ編成は通常対戦の青チーム編成とは完全に独立し、Lv.1/Lv.2別に保持する。
+// 保存形式: challengePicks: { 1: [6人], 2: [6人] }（旧形式の配列は ui.js の
+// ensureChallengeFormationState がレベル別へ移行する）。
+function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: config.challengePicks && typeof config.challengePicks === 'object' && !Array.isArray(config.challengePicks) ? { 1: Array.isArray(config.challengePicks[1]) ? config.challengePicks[1].slice() : null, 2: Array.isArray(config.challengePicks[2]) ? config.challengePicks[2].slice() : null } : Array.isArray(config.challengePicks) ? config.challengePicks.slice() : null })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
 function persist() { if (!game) return; try { localStorage.setItem(LSKEY, JSON.stringify(game)) } catch (e) { } }
 function restore() {
   try {
     let c = JSON.parse(localStorage.getItem('tcg_vivid_config') || 'null');
-    if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: Array.isArray(c.challengePicks) && c.challengePicks.every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks.slice() : null };
+    if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: Array.isArray(c.challengePicks) && c.challengePicks.every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks.slice() : c.challengePicks && typeof c.challengePicks === 'object' ? { 1: Array.isArray(c.challengePicks[1]) && c.challengePicks[1].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[1].slice() : null, 2: Array.isArray(c.challengePicks[2]) && c.challengePicks[2].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[2].slice() : null } : null };
     let saved = JSON.parse(localStorage.getItem(LSKEY) || 'null');
     if (saved?.players?.length === 2 && ['select', 'acting', 'handoff', 'ended'].includes(saved.phase)) {
       game = saved;

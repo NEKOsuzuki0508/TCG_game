@@ -48,7 +48,11 @@ function initializeFormations() {
 }
 function currentPresetNames() { return savedFormations.slice().sort((a, b) => b.updatedAt - a.updatedAt) }
 function presetText(p) { return p.ids.map(id => HERO_MAP[id]?.name || `No.${id}（未登録）`).join(' / ') }
-function presetAvailable(p) { return p.ids.every(id => !!HERO_MAP[id]) }
+// 1100番台（初期版）・1200番台（強化版）はチャレンジ専用で、通常対戦（対戦タブ）では使用できない。
+// 追加登録カードは番号が1100以上でも通常対戦で使用できる。
+function isChallengeOnlyCardId(id) { const c = HERO_MAP[id]; return !!c && !c.userAdded && id >= 1100 && id <= 1235 }
+function presetHasChallengeOnly(p) { return p.ids.some(isChallengeOnlyCardId) }
+function presetAvailable(p) { return p.ids.every(id => !!HERO_MAP[id]) && !presetHasChallengeOnly(p) }
 function saveNamedFormation(name, side, includeDeck, editId) {
     name = String(name || '').trim(); if (!name || name.length > 60) throw Error('編成名は1〜60文字で入力してください');
     let ids = config.picks[side]?.slice(); if (!ids || ids.length !== 6 || new Set(ids).size !== 6 || ids.some(id => !HERO_MAP[id])) throw Error('有効なキャラクターを重複なしで6人選んでください');
@@ -63,6 +67,7 @@ function saveNamedFormation(name, side, includeDeck, editId) {
 function useNamedFormation(id, side) {
     const item = savedFormations.find(x => x.id === id);
     if (!item) throw Error('保存した編成が見つかりません');
+    if (presetHasChallengeOnly(item)) throw Error('1100番台以降のキャラクターを含む編成は通常対戦では使用できません（チャレンジ専用です）');
     if (!presetAvailable(item)) throw Error('未登録のカードがあります。カード管理から該当カードを追加してください');
     config.picks[side] = item.ids.slice(); config.casualPicks[side] = item.ids.slice(0, 3); saveConfig();
     if (item.includeDeck) { deckSlots[side] = item.deck?.slice() || null; saveDeckSlots() }
@@ -90,7 +95,7 @@ function renderPresetPage() {
  <div class="preset-actions"><button class="primary-btn" data-act="presetSave">${edit ? 'この編成を上書き保存' : '名前を付けて保存する'}</button>${edit ? '<button class="small-outline" data-act="presetCancelEdit">新規編成の登録に戻る</button>' : ''}<button class="small-outline" data-act="presetExport">全編成をJSONでバックアップ</button><label class="file-button">JSONを読み込む<input type="file" accept=".json,application/json" data-act="presetImportFile" hidden></label></div>
  ${presetNotice ? `<div class="notice" role="status">${escapeHTML(presetNotice)}</div>` : ''}</section>
  <section class="panel preset-library"><div class="section-top"><div><p class="eyebrow">MY FORMATION LIBRARY</p><h2>保存済みの編成</h2></div><span>${list.length}件</span></div>
- ${list.length ? `<div class="preset-grid">${list.map(p => { const avail = presetAvailable(p); return `<article class="preset-card"><div class="preset-card-top"><span class="preset-key">6 CHARACTERS</span><span class="preset-date">${escapeHTML(new Date(p.updatedAt).toLocaleDateString('ja-JP'))}</span></div><h3>${escapeHTML(p.name)}</h3><p>${escapeHTML(presetText(p))}</p><div class="preset-card-sub">${p.includeDeck ? `60枚デッキ：${p.deck ? '保存済み' : '自動編成'}` : '6人編成のみ'}${avail ? '' : ' · 未登録カードあり'}</div><div class="preset-buttons"><button class="small-outline" data-act="presetUse" data-id="${escapeHTML(p.id)}" data-side="0" ${!avail ? 'disabled' : ''}>青で使う</button><button class="small-outline" data-act="presetUse" data-id="${escapeHTML(p.id)}" data-side="1" ${!avail ? 'disabled' : ''}>赤で使う</button><button class="small-outline" data-act="presetEdit" data-id="${escapeHTML(p.id)}">上書き編集</button><button class="small-outline" data-act="presetRename" data-id="${escapeHTML(p.id)}">名前変更</button><button class="small-outline danger-button" data-act="presetDelete" data-id="${escapeHTML(p.id)}">削除</button></div></article>` }).join('')}</div>` : '<div class="empty-preset">まだ編成がありません。上の6人を選び、名前を付けて保存してください。</div>'}</section>
+ ${list.length ? `<div class="preset-grid">${list.map(p => { const avail = presetAvailable(p); return `<article class="preset-card"><div class="preset-card-top"><span class="preset-key">6 CHARACTERS</span><span class="preset-date">${escapeHTML(new Date(p.updatedAt).toLocaleDateString('ja-JP'))}</span></div><h3>${escapeHTML(p.name)}</h3><p>${escapeHTML(presetText(p))}</p><div class="preset-card-sub">${p.includeDeck ? `60枚デッキ：${p.deck ? '保存済み' : '自動編成'}` : '6人編成のみ'}${avail ? '' : presetHasChallengeOnly(p) ? ' · 1100番台以降を含むため通常対戦では使用不可' : ' · 未登録カードあり'}</div><div class="preset-buttons"><button class="small-outline" data-act="presetUse" data-id="${escapeHTML(p.id)}" data-side="0" ${!avail ? 'disabled' : ''}>青で使う</button><button class="small-outline" data-act="presetUse" data-id="${escapeHTML(p.id)}" data-side="1" ${!avail ? 'disabled' : ''}>赤で使う</button><button class="small-outline" data-act="presetEdit" data-id="${escapeHTML(p.id)}">上書き編集</button><button class="small-outline" data-act="presetRename" data-id="${escapeHTML(p.id)}">名前変更</button><button class="small-outline danger-button" data-act="presetDelete" data-id="${escapeHTML(p.id)}">削除</button></div></article>` }).join('')}</div>` : '<div class="empty-preset">まだ編成がありません。上の6人を選び、名前を付けて保存してください。</div>'}</section>
  <section class="panel preset-cloud"><div class="section-top"><div><p class="eyebrow">GITHUB CLOUD BACKUP</p><h2>GitHubに同期</h2></div><span class="cloud-mark">任意</span></div>
  <p>GitHub Pagesで公開するだけではユーザーごとの編成は保存されません。自分のGitHubリポジトリ内のJSONファイルに、編成一覧をバックアップ・復元できます。</p>
  <div class="cloud-form"><label>所有者（GitHubユーザー名）<input id="cloudOwner" autocomplete="off" placeholder="your-name" value="${escapeHTML(cloudSettings.owner)}"></label><label>リポジトリ名<input id="cloudRepo" autocomplete="off" placeholder="uttenai-tcg" value="${escapeHTML(cloudSettings.repo)}"></label><label>ブランチ<input id="cloudBranch" autocomplete="off" placeholder="main" value="${escapeHTML(cloudSettings.branch)}"></label><label>保存先パス<input id="cloudPath" autocomplete="off" placeholder="data/tcg-formations.json" value="${escapeHTML(cloudSettings.path)}"></label></div>

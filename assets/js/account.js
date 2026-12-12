@@ -202,7 +202,8 @@ function accountApplyData(data) {
     savedFormations = clean.formations; saveFormations();
     deckSlots = clean.decks.map(x => x ? x.slice() : null); saveDeckSlots();
     config.picks = clean.picks.map(x => x.slice()); saveConfig();
-    deckDraft = deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]);
+    // チャレンジ編成・チャレンジデッキはローカル保存のみでクラウド同期対象外（従来の challengePicks と同じ扱い）。
+    deckDraft = deckEditTarget === 'challenge' ? (validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds())) : (deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]));
   } finally { accountSuppress = false }
 }
 async function accountDownload() {

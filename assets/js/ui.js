@@ -24,7 +24,36 @@ function battleTile(h, side, zone = 'field') {
   ${playable ? '<div class="target-overlay">対象にする ＋</div>' : ''}${chosen ? `<div class="picked-indicator">選択中（${FIELD_SLOT_LABELS[chosenSlot]}）</div>` : ''}
  </div>`}
 function activeRoster(side) { return config.ruleMode === 'casual' ? (config.casualPicks?.[side] || config.picks[side].slice(0, 3)) : config.picks[side] }
+// 通常対戦（対戦タブ）では1100番台以降（初期版・強化版）を使用できない。チャレンジは対象外で、
+// チャレンジ編成（config.challengePicks、通常対戦とは独立）には触れない。判定は preset_manager.js の isChallengeOnlyCardId。
+let normalBattleNotice = '';
+function normalBattlePool() { return CARD_DATA.filter(c => !isChallengeOnlyCardId(c.id)) }
+function sanitizeNormalBattlePicks() {
+    const removed = [];
+    const fill = (ids, size, side) => {
+        const kept = (Array.isArray(ids) ? ids : []).filter(id => { if (isChallengeOnlyCardId(id)) { removed.push(id); return false } return true });
+        const defaults = FORMATIONS.find(f => f.key === (side === 0 ? 'counter' : 'mag')).ids;
+        for (const id of defaults) { if (kept.length >= size) break; if (!kept.includes(id)) kept.push(id) }
+        return kept.slice(0, size);
+    };
+    if (Array.isArray(config.picks)) config.picks = [0, 1].map(side => fill(config.picks[side], 6, side));
+    if (Array.isArray(config.casualPicks)) config.casualPicks = [0, 1].map(side => fill(config.casualPicks[side], 3, side));
+    if (removed.length) {
+        normalBattleNotice = `通常対戦では1100番台以降のキャラクターを使用できないため、保存済み編成から ${[...new Set(removed)].map(id => 'No.' + id + ' ' + (HERO_MAP[id]?.name || '')).join('、')} を外し、代わりのキャラクターを補充しました。チャレンジ独自編成は保持されています。`;
+        saveConfig();
+    }
+    return removed;
+}
+function normalBattleStartCheck() {
+    const forbidden = [0, 1].flatMap(side => activeRoster(side).filter(isChallengeOnlyCardId));
+    if (!forbidden.length) return true;
+    sanitizeNormalBattlePicks();
+    alert('通常対戦では1100番台以降のキャラクターを使用できません。編成から外して補充しました。');
+    render();
+    return false;
+}
 function renderSetup() {
+    sanitizeNormalBattlePicks();
     let choices = FORMATIONS.map(f => `<option value="${f.key}">${escapeHTML(f.name)}</option>`).join(''); let p = [activeRoster(0), activeRoster(1)];
     let combo = side => { let match = FORMATIONS.find(f => f.ids.join() === p[side].join()); return match?.key || 'custom' };
     let select = side => `<select data-act="formation" data-side="${side}"><option value="custom" ${combo(side) === 'custom' ? 'selected' : ''}>カスタム編成</option>${FORMATIONS.map(f => `<option value="${f.key}" ${combo(side) === f.key ? 'selected' : ''}>${escapeHTML(f.name)}</option>`).join('')}</select>`;
@@ -32,9 +61,9 @@ function renderSetup() {
  <div class="setup-grid"><section class="panel"><div class="section-top"><div><p class="eyebrow">MODE SELECT</p><h2>対戦形式</h2></div></div><div class="mode-tabs"><button data-act="mode" data-val="ai" class="${config.mode === 'ai' ? 'on' : ''}"><b>AI対戦</b><small>相手が自動で行動</small></button><button data-act="mode" data-val="local" class="${config.mode === 'local' ? 'on' : ''}"><b>2人対戦</b><small>同じ端末で交互操作</small></button></div><label class="field-label">ルール</label><div class="mode-tabs"><button data-act="ruleMode" data-val="official" class="${config.ruleMode !== 'casual' ? 'on' : ''}"><b>本格ルール</b><small>6人・2枚ドロー・補助あり</small></button><button data-act="ruleMode" data-val="casual" class="${config.ruleMode === 'casual' ? 'on' : ''}"><b>気軽ルール（案）</b><small>3人・1枚ドロー・補助なし</small></button></div>${config.ruleMode === 'casual' ? '<p class="muted">気軽ルールは両プレイヤーの合意で選ぶ任意ルール案です。公式大会では使用しません。各チームは編成の先頭3人で対戦します。</p>' : ''}
  ${config.mode === 'ai' ? `<div class="ai-difficulty"><label class="field-label">AI難易度</label><div class="mode-tabs difficulty-tabs"><button type="button" data-act="difficulty" data-val="easy" class="${(config.aiDifficulty || 'easy') === 'easy' ? 'on' : ''}"><b>EASY</b><small>現行AI</small></button><button type="button" data-act="difficulty" data-val="normal" class="${config.aiDifficulty === 'normal' ? 'on' : ''}"><b>NORMAL</b><small>状態異常を考慮</small></button><button type="button" data-act="difficulty" data-val="hard" class="${config.aiDifficulty === 'hard' ? 'on' : ''}"><b>HARD</b><small>状態異常＋技の脅威度を評価</small></button></div></div>` : ''}<div class="rules-mini"><b>バトルの流れ</b><p>編成 → フィールドに出す3人を決定 → すばやさ順に行動 → 技のMPを手札から支払う。敵6人を倒すか、敵の出場者をターン終了時に全滅させれば勝利。</p></div></section>
  ${[0, 1].map(s => `<section class="panel roster-config side${s}"><div class="section-top"><div><p class="eyebrow">${s === 0 ? 'PLAYER 01' : 'PLAYER 02'}</p><h2>${s === 0 ? '青チーム' : config.mode === 'ai' ? 'AIチーム' : '赤チーム'}</h2></div><span class="side-chip ${s ? 'red' : 'blue'}">${s ? 'RED' : 'BLUE'}</span></div><label class="field-label">編成を選択</label>${select(s)}<div class="roster-preview">${p[s].map(id => `<span class="roster-mini" data-act="detail" data-id="${id}">${escapeHTML(HERO_MAP[id].name)}</span>`).join('')}</div><button class="line-btn" data-act="editor" data-side="${s}"><span>キャラクター${config.ruleMode === 'casual' ? '3' : '6'}人を編集</span><span>→</span></button><div class="setup-preset-tools"><select data-act="presetPick" data-side="${s}" aria-label="保存した編成を呼び出す"><option value="">保存済みの編成を呼び出す…</option>${currentPresetNames().map(x => `<option value="${escapeHTML(x.id)}" ${presetAvailable(x) ? '' : 'disabled'}>${escapeHTML(x.name)}</option>`).join('')}</select><button class="small-outline" data-act="presetQuick" data-side="${s}">この${config.ruleMode === 'casual' ? '3' : '6'}人に名前を付ける</button></div><div class="setup-deck-summary"><div><strong>${deckSlots[s] ? 'カスタム60枚デッキ' : '自動作成デッキ'}</strong><small>${deckSlots[s] ? '保存したカード構成で対戦' : 'チームの技に応じて自動生成'} </small></div><button class="small-outline" data-act="deckOpen" data-side="${s}">デッキ編成 →</button></div></section>`).join('')}
- </div><div class="start-area"><button class="primary-btn big" data-act="start">対戦を開始する <span>↗</span></button><p>インストール不要・オフライン動作。戦況はこのブラウザに自動保存されます。</p></div>`}
+ </div>${normalBattleNotice ? `<div class="notice" role="status">${escapeHTML(normalBattleNotice)}</div>` : ''}<div class="start-area"><button class="primary-btn big" data-act="start">対戦を開始する <span>↗</span></button><p>インストール不要・オフライン動作。戦況はこのブラウザに自動保存されます。1100番台以降のキャラクターはチャレンジ専用で、通常対戦では使用できません。</p></div>`}
 function rosterCheckCard(c, side) { let checked = activeRoster(side).includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="toggleHero" data-id="${c.id}" data-side="${side}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }
-function renderEditor() { let side = config.editorSide; if (side === null) return ''; let roster = activeRoster(side), limit = config.ruleMode === 'casual' ? 3 : 6; const filterIds = heroFilter === 'all' ? null : new Set(FORMATIONS.find(f => f.key === heroFilter).ids); return `<div class="veil"><section class="modal roster-editor"><div class="modal-title"><div><p class="eyebrow">CUSTOM FORMATION</p><h2>${sideLabel(side)}の編成変更</h2></div><button class="close-btn" data-act="closeEditor">×</button></div><p class="muted">任意のキャラクターを${limit}人選択します。残り <b>${limit - roster.length}</b> 人</p><div class="roster-filters"><input id="heroSearch" data-act="search" placeholder="キャラクターを検索" value="${escapeHTML(queryText)}"><select id="heroFilter" data-act="filter"><option value="all">すべての編成</option>${FORMATIONS.map(f => `<option value="${f.key}" ${heroFilter === f.key ? 'selected' : ''}>${escapeHTML(f.name)}</option>`).join('')}</select></div><div class="roster-grid">${CARD_DATA.filter(h => (!filterIds || filterIds.has(h.id)) && (!queryText || h.name.includes(queryText) || h.role.includes(queryText))).map(c => rosterCheckCard(c, side)).join('')}</div><button class="primary-btn" data-act="closeEditor" ${roster.length !== limit ? 'disabled' : ''}>編成を決定 (${roster.length}/${limit})</button></section></div>` }
+function renderEditor() { let side = config.editorSide; if (side === null) return ''; let roster = activeRoster(side), limit = config.ruleMode === 'casual' ? 3 : 6; const filterIds = heroFilter === 'all' ? null : new Set(FORMATIONS.find(f => f.key === heroFilter).ids); return `<div class="veil"><section class="modal roster-editor"><div class="modal-title"><div><p class="eyebrow">CUSTOM FORMATION</p><h2>${sideLabel(side)}の編成変更</h2></div><button class="close-btn" data-act="closeEditor">×</button></div><p class="muted">任意のキャラクターを${limit}人選択します。残り <b>${limit - roster.length}</b> 人（1100番台以降はチャレンジ専用のため表示されません）</p><div class="roster-filters"><input id="heroSearch" data-act="search" placeholder="キャラクターを検索" value="${escapeHTML(queryText)}"><select id="heroFilter" data-act="filter"><option value="all">すべての編成</option>${FORMATIONS.map(f => `<option value="${f.key}" ${heroFilter === f.key ? 'selected' : ''}>${escapeHTML(f.name)}</option>`).join('')}</select></div><div class="roster-grid">${normalBattlePool().filter(h => (!filterIds || filterIds.has(h.id)) && (!queryText || h.name.includes(queryText) || h.role.includes(queryText))).map(c => rosterCheckCard(c, side)).join('')}</div><button class="primary-btn" data-act="closeEditor" ${roster.length !== limit ? 'disabled' : ''}>編成を決定 (${roster.length}/${limit})</button></section></div>` }
 function pickDefault() { if (!game) return []; const s = game.currentSelectSide; const prev = normalizeFieldSlots(game.players[s].field).map(u => game.players[s].team.some(h => h.uid === u && h.hp > 0) ? u : null); return prev.some(Boolean) ? prev : normalizeFieldSlots(alive(s).slice(0, 3).map(h => h.uid)) }
 function renderSelection() {
     let side = game.currentSelectSide; if (!plannedChoices.length) plannedChoices = pickDefault(); let team = game.players[side].team; let traitButtons = team.filter(h => game.players[side].field.includes(h.uid) && selectableTrait(h) && !traitExhausted(h)).map(h => `<button class="small-outline" data-act="activateTrait" data-uid="${h.uid}"><b>${escapeHTML(h.name)}</b>：とくせい「${escapeHTML(HERO_MAP[h.id].traitName)}」を発動</button>`).join('');
@@ -83,50 +112,76 @@ function renderBattle() {
     return htm + overlay + (passPending && game.mode === 'local' && !game.supportPrompt && !game.exceedPrompt ? `<div class="veil high"><div class="modal handoff-modal"><span class="handoff-icon">⇄</span><p class="eyebrow">PASS THE DEVICE</p><h2>${sideLabel(side)}の番です</h2><p>端末を次のプレイヤーに渡してから表示してください。手札は次のプレイヤーだけが確認できます。</p><button class="primary-btn" data-act="resume">手札を表示して続ける</button></div></div>` : '') + sacrificeOverlay
 }
 
-// チャレンジクエスト独自編成: 公式ロスター + 1000番台（調整版）+ 追加登録カードから6人。
-// Lv.1を全ステージ突破すると、Lv.2でのみ1100番台（初期版）も候補に加わる（1200番台は常に不可）。
-// 未設定（config.challengePicks が無い/そのレベルで無効）なら従来どおり青チーム編成を使う。
+// チャレンジ編成は通常対戦の青チーム編成とは完全に独立し、Lv.1/Lv.2別に保持する
+// （config.challengePicks = { 1: [6人], 2: [6人] }、tcg_vivid_config に保存）。
+// 候補は公式ロスター + 1000番台（調整版）+ 追加登録カード。Lv.1を全ステージ突破すると、
+// Lv.2でのみ1100番台（初期版）も候補に加わる（1200番台は常に不可）。
+// 未設定・旧形式（単一配列）・使用不可カード混入時は、青チームへは戻さず、
+// チャレンジ専用の初期編成（反撃プリセット）で補完して保存し直す。
+function challengeDefaultFormation() { return FORMATIONS.find(f => f.key === 'counter').ids.slice() }
 function challenge1AllCleared() { const done = getChallenge1Progress().completed; return CHALLENGE1_ORDER.every((_, i) => done.includes(i)) }
 function challengeCurrentLevel() { return config.challengeLevel === 2 ? 2 : 1 }
 function challengeInitialUnlocked(level) { return level === 2 && challenge1AllCleared() }
 function isInitialTierId(id) { return id >= 1100 && id <= 1135 }
 function challengePool(level = challengeCurrentLevel()) { return CARD_DATA.filter(c => c.userAdded || (c.id >= 1 && c.id <= 99) || (c.id >= 1000 && c.id <= 1035) || (challengeInitialUnlocked(level) && isInitialTierId(c.id))) }
+// そのレベルで「保存しておける」候補（Lv.2は未解放でも1100番台入り編成を保持できる）。
+function challengeStorablePool(level) { return CARD_DATA.filter(c => c.userAdded || (c.id >= 1 && c.id <= 99) || (c.id >= 1000 && c.id <= 1035) || (level === 2 && isInitialTierId(c.id))) }
 function validChallengeFormation(ids, level = challengeCurrentLevel()) { if (!Array.isArray(ids) || ids.length !== 6 || new Set(ids).size !== 6) return false; const pool = new Set(challengePool(level).map(c => c.id)); return ids.every(id => pool.has(id)) }
-function challengeCustomActive(level = challengeCurrentLevel()) { return validChallengeFormation(config.challengePicks, level) }
-function challengeFormationIds(level = challengeCurrentLevel()) { return challengeCustomActive(level) ? config.challengePicks : config.picks[0] }
-function openChallengeBuilder() { const level = challengeCurrentLevel(); const pool = new Set(challengePool(level).map(c => c.id)); challengeDraft = [...new Set(challengeFormationIds(level).filter(id => pool.has(id)))].slice(0, 6); challengeQuery = ''; challengePoolFilter = 'all'; render() }
-function applyChallengeFormation(level = challengeCurrentLevel()) { if (!challengeCustomActive(level)) return () => {}; const previous = config.picks[0]; config.picks[0] = config.challengePicks.slice(); return () => { config.picks[0] = previous } }
-// 開始直前の編成チェック。保存済み独自編成がそのレベルで使えない（1100番台入り等）場合は
-// 青チーム編成へフォールバックする旨を通知し、編成自体は消さない。青チーム側に
-// そのレベルで使用不可のキャラがいる場合は開始を止めてビルダーを開く。
+function normalizeChallengeFormation(ids, level) {
+    const pool = new Set(challengeStorablePool(level).map(c => c.id));
+    const kept = [...new Set((Array.isArray(ids) ? ids : []).filter(id => pool.has(id)))].slice(0, 6);
+    for (const id of challengeDefaultFormation()) { if (kept.length >= 6) break; if (!kept.includes(id)) kept.push(id) }
+    return kept;
+}
+function ensureChallengeFormationState() {
+    const raw = config.challengePicks;
+    let next;
+    if (Array.isArray(raw)) {
+        // 旧形式（Lv共通の単一編成）: 1100番台入りはLv.2へ、Lv.1は初期編成で補完。
+        next = { 1: normalizeChallengeFormation(raw.some(isInitialTierId) ? null : raw, 1), 2: normalizeChallengeFormation(raw, 2) };
+    } else if (raw && typeof raw === 'object') {
+        next = { 1: normalizeChallengeFormation(raw[1], 1), 2: normalizeChallengeFormation(raw[2] ?? raw[1], 2) };
+    } else {
+        next = { 1: challengeDefaultFormation(), 2: challengeDefaultFormation() };
+    }
+    const changed = JSON.stringify(raw) !== JSON.stringify(next);
+    config.challengePicks = next;
+    if (changed) saveConfig();
+    return next;
+}
+function challengeFormationIds(level = challengeCurrentLevel()) { return ensureChallengeFormationState()[level].slice() }
+function challengeFormationUsable(level = challengeCurrentLevel()) { return validChallengeFormation(challengeFormationIds(level), level) }
+function openChallengeBuilder() { const level = challengeCurrentLevel(); const pool = new Set(challengePool(level).map(c => c.id)); challengeDraft = challengeFormationIds(level).filter(id => pool.has(id)); challengeQuery = ''; challengePoolFilter = 'all'; render() }
+function applyChallengeFormation(level = challengeCurrentLevel()) { const previous = config.picks[0]; config.picks[0] = challengeFormationIds(level); return () => { config.picks[0] = previous } }
+// 開始直前の編成チェック。編成がそのレベルで使えない（1100番台入りで未解放等）場合は
+// 通常対戦の編成へは戻さず、開始を止めてチャレンジ編成ビルダーを開く。
 function challengeStartFormationCheck(level) {
-    const saved = Array.isArray(config.challengePicks) ? config.challengePicks : [];
-    if (!challengeCustomActive(level) && saved.some(isInitialTierId)) {
-        alert(level === 1
-            ? '保存済みの独自編成には1100番台（初期版）が含まれるため、Lv.1では使用できません。現在の青チーム編成で挑戦します（独自編成はLv.2用に保持されています）。'
-            : '保存済みの独自編成には1100番台（初期版）が含まれますが、Lv.1を全ステージ突破していないため使用できません。現在の青チーム編成で挑戦します（独自編成は保持されています）。');
-    }
-    if (!challengeCustomActive(level)) {
-        const forbidden = (config.picks[0] || []).filter(id => (id >= 1200 && id <= 1235) || (isInitialTierId(id) && !challengeInitialUnlocked(level)));
-        if (forbidden.length) { alert(`青チーム編成にチャレンジLv.${level}で使用できないキャラクター（${forbidden.map(id => 'No.' + id).join('、')}）が含まれています。「独自編成」で選び直してください。`); openChallengeBuilder(); return false }
-    }
-    return true;
+    if (challengeFormationUsable(level)) return true;
+    const ids = challengeFormationIds(level);
+    alert(level === 2 && ids.some(isInitialTierId) && !challenge1AllCleared()
+        ? 'チャレンジLv.2編成には1100番台（初期版）が含まれますが、Lv.1を全ステージ突破していないため使用できません。編成を選び直してください（1100番台入り編成は解放後にそのまま使えます）。'
+        : `チャレンジLv.${level}編成に使用できないキャラクターが含まれています。編成を選び直してください。`);
+    openChallengeBuilder();
+    return false;
 }
 function renderChallengeFormationPanel(note, level = challengeCurrentLevel()) {
-    const ids = challengeFormationIds(level), custom = challengeCustomActive(level);
-    const saved = Array.isArray(config.challengePicks) && config.challengePicks.length > 0;
-    const savedHasInitial = saved && config.challengePicks.some(isInitialTierId);
-    const stale = !custom && saved;
+    const ids = challengeFormationIds(level), usable = challengeFormationUsable(level);
     const cleared = challenge1AllCleared();
     const unlockNote = level === 2
-        ? (cleared ? 'Lv.1全クリ特典として、1100番台（初期版）も独自編成で使用できます（Lv.2のみ）。' : `1100番台（初期版）は、Lv.1を全ステージ突破するとLv.2の独自編成でのみ使用できるようになります（Lv.1突破状況 ${getChallenge1Progress().completed.length}/6）。`)
-        : (cleared ? '1100番台（初期版）はLv.2の独自編成でのみ使用できます（Lv.1では使用できません）。' : `Lv.1を全ステージ突破すると、Lv.2の独自編成で1100番台（初期版）が使用できるようになります（突破状況 ${getChallenge1Progress().completed.length}/6）。`);
-    const message = custom ? '独自編成を使用します（このブラウザに保存済みで、次回も保持されます）。'
-        : savedHasInitial && level === 1 ? '保存済みの独自編成には1100番台（初期版）が含まれるため、Lv.1では現在の青チームの6人を使用します。独自編成自体はLv.2用に保持されています。'
-        : savedHasInitial && level === 2 && !cleared ? '保存済みの独自編成には1100番台（初期版）が含まれますが、Lv.1を全ステージ突破していないため使用できません。現在の青チームの6人を使用します（独自編成は保持されています）。'
-        : stale ? '保存済みの独自編成に使用できないカードが含まれるため、現在の青チームの6人を表示しています。「独自編成」で選び直してください。'
-        : '現在の青チームの6人を使用します。「独自編成」で公式ロスターと1000番台から自由に6人を選べます。';
-    return `<section class="panel"><div class="section-top"><div><p class="eyebrow">YOUR FORMATION</p><h2>挑戦する自分の編成</h2></div><div class="challenge-formation-actions"><button class="small-outline" data-act="challengeCustomOpen">独自編成</button>${saved ? '<button class="small-outline" data-act="challengeCustomClear">青チーム編成に戻す</button>' : ''}</div></div><div class="roster-preview">${ids.map(id => `<span class="roster-mini" data-act="detail" data-id="${id}">${escapeHTML(HERO_MAP[id]?.name || `No.${id}`)}</span>`).join('')}</div><p class="muted">${message}${unlockNote}${note}</p></section>`;
+        ? (cleared ? 'Lv.1全クリ特典として、1100番台（初期版）もチャレンジ編成で使用できます（Lv.2のみ）。' : `1100番台（初期版）は、Lv.1を全ステージ突破するとLv.2のチャレンジ編成でのみ使用できるようになります（Lv.1突破状況 ${getChallenge1Progress().completed.length}/6）。`)
+        : (cleared ? '1100番台（初期版）はLv.2のチャレンジ編成でのみ使用できます（Lv.1では使用できません）。' : `Lv.1を全ステージ突破すると、Lv.2のチャレンジ編成で1100番台（初期版）が使用できるようになります（突破状況 ${getChallenge1Progress().completed.length}/6）。`);
+    const message = usable
+        ? `チャレンジLv.${level}専用の編成です（通常対戦の青チーム編成とは独立に、このブラウザに保存されます）。`
+        : '保存済みのチャレンジ編成は現在の条件では使用できません。「編成を変更」で選び直してください。';
+    return `<section class="panel"><div class="section-top"><div><p class="eyebrow">YOUR FORMATION</p><h2>挑戦する自分の編成（Lv.${level}専用）</h2></div><div class="challenge-formation-actions"><button class="small-outline" data-act="challengeCustomOpen">編成を変更</button><button class="small-outline" data-act="challengeFormationReset">初期編成に戻す</button></div></div><div class="roster-preview">${ids.map(id => `<span class="roster-mini" data-act="detail" data-id="${id}">${escapeHTML(HERO_MAP[id]?.name || `No.${id}`)}</span>`).join('')}</div><p class="muted">${message}${unlockNote}${note}</p></section>`;
+}
+function renderChallengeDeckPanel(level = challengeCurrentLevel()) {
+    const custom = typeof challengeDeck !== 'undefined' && validateDeckArray(challengeDeck);
+    const counts = custom ? deckToCounts(challengeDeck) : null;
+    const summary = custom
+        ? `MP ${counts['1MP']} / ${counts['2MP']} / ${counts['3MP']}・補助 ${DECK_SUPPORT_CARDS.reduce((sum, n) => sum + counts[n], 0)}枚・超過機構 ${counts[EXCEED_CARD] || 0}枚`
+        : 'チャレンジ編成の持ち技から自動作成します';
+    return `<section class="panel"><div class="section-top"><div><p class="eyebrow">YOUR DECK</p><h2>チャレンジ専用デッキ</h2></div><div class="challenge-formation-actions"><button class="small-outline" data-act="challengeDeckOpen">デッキを編成</button></div></div><div class="setup-deck-summary"><div><strong>${custom ? 'カスタム60枚デッキ' : '自動作成デッキ'}</strong><small>${summary}</small></div></div><p class="muted">通常対戦の青・赤チームのデッキとは独立に保存され、チャレンジの味方側でのみ使用します（敵側は編成からの自動作成です）。Lv.1・Lv.2共通です。</p></section>`;
 }
 function challengeSelectedChips() {
     const chips = challengeDraft.map(id => `<button type="button" class="roster-mini challenge-chip" data-act="challengeToggle" data-id="${id}" title="外す">${escapeHTML(HERO_MAP[id]?.name || `No.${id}`)} <span aria-hidden="true">×</span></button>`);
@@ -140,7 +195,7 @@ function renderChallengeBuilder() {
     const cards = challengePool(level).filter(c => inPool(c) && (!challengeQuery || c.name.includes(challengeQuery) || (c.role || '').includes(challengeQuery) || (c.archetype || '').includes(challengeQuery)));
     const hasAdded = CARD_DATA.some(c => c.userAdded);
     const unlockHint = initialUnlocked ? '（1100番台はLv.2のみ使用可）' : level === 2 ? ' 1100番台（初期版）はLv.1を全ステージ突破するとLv.2でのみ解放されます。' : cleared ? ' 1100番台（初期版）はLv.2でのみ使用できます。' : ' Lv.1を全ステージ突破するとLv.2のみ1100番台（初期版）が解放されます。';
-    return `<div class="veil"><section class="modal roster-editor challenge-builder"><div class="modal-title"><div><p class="eyebrow">CHALLENGE CUSTOM FORMATION · LV.${level}</p><h2>チャレンジ独自編成</h2></div><button class="close-btn" data-act="challengeCustomCancel" aria-label="キャンセル">×</button></div><p class="muted">公式ロスター（No.1〜99）と1000番台（調整版）${initialUnlocked ? '、1100番台（初期版）' : ''}${hasAdded ? '、追加登録カード' : ''}から6人選択します。残り <b>${6 - challengeDraft.length}</b> 人${unlockHint}</p><div class="challenge-selected">${challengeSelectedChips()}</div><div class="roster-filters"><input id="challengeSearch" data-act="challengeSearch" placeholder="キャラクターを検索" value="${escapeHTML(challengeQuery)}"><select id="challengeFilter" data-act="challengeFilter"><option value="all" ${challengePoolFilter === 'all' ? 'selected' : ''}>すべて</option><option value="official" ${challengePoolFilter === 'official' ? 'selected' : ''}>公式ロスター</option><option value="extra" ${challengePoolFilter === 'extra' ? 'selected' : ''}>1000番台（調整版）</option>${initialUnlocked ? `<option value="initial" ${challengePoolFilter === 'initial' ? 'selected' : ''}>1100番台（初期版）</option>` : `<option value="initial" disabled>1100番台（初期版）🔒 ${level === 2 ? 'Lv.1全クリで解放' : 'Lv.2のみ'}</option>`}${hasAdded ? `<option value="added" ${challengePoolFilter === 'added' ? 'selected' : ''}>追加登録カード</option>` : ''}</select></div><div class="roster-grid">${cards.map(c => { const checked = challengeDraft.includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="challengeToggle" data-id="${c.id}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }).join('') || '<p class="muted">該当するキャラクターがいません。</p>'}</div><div class="challenge-builder-actions"><button class="line-btn" data-act="challengeCustomCancel">キャンセル</button><button class="line-btn" data-act="challengeDraftClear">全て外す</button><button class="primary-btn" data-act="challengeCustomConfirm" ${challengeDraft.length !== 6 ? 'disabled' : ''}>独自編成を決定 (${challengeDraft.length}/6)</button></div></section></div>`;
+    return `<div class="veil"><section class="modal roster-editor challenge-builder"><div class="modal-title"><div><p class="eyebrow">CHALLENGE FORMATION · LV.${level}</p><h2>チャレンジ編成（Lv.${level}専用）</h2></div><button class="close-btn" data-act="challengeCustomCancel" aria-label="キャンセル">×</button></div><p class="muted">公式ロスター（No.1〜99）と1000番台（調整版）${initialUnlocked ? '、1100番台（初期版）' : ''}${hasAdded ? '、追加登録カード' : ''}から6人選択します。残り <b>${6 - challengeDraft.length}</b> 人${unlockHint}</p><div class="challenge-selected">${challengeSelectedChips()}</div><div class="roster-filters"><input id="challengeSearch" data-act="challengeSearch" placeholder="キャラクターを検索" value="${escapeHTML(challengeQuery)}"><select id="challengeFilter" data-act="challengeFilter"><option value="all" ${challengePoolFilter === 'all' ? 'selected' : ''}>すべて</option><option value="official" ${challengePoolFilter === 'official' ? 'selected' : ''}>公式ロスター</option><option value="extra" ${challengePoolFilter === 'extra' ? 'selected' : ''}>1000番台（調整版）</option>${initialUnlocked ? `<option value="initial" ${challengePoolFilter === 'initial' ? 'selected' : ''}>1100番台（初期版）</option>` : `<option value="initial" disabled>1100番台（初期版）🔒 ${level === 2 ? 'Lv.1全クリで解放' : 'Lv.2のみ'}</option>`}${hasAdded ? `<option value="added" ${challengePoolFilter === 'added' ? 'selected' : ''}>追加登録カード</option>` : ''}</select></div><div class="roster-grid">${cards.map(c => { const checked = challengeDraft.includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="challengeToggle" data-id="${c.id}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }).join('') || '<p class="muted">該当するキャラクターがいません。</p>'}</div><div class="challenge-builder-actions"><button class="line-btn" data-act="challengeCustomCancel">キャンセル</button><button class="line-btn" data-act="challengeDraftClear">全て外す</button><button class="primary-btn" data-act="challengeCustomConfirm" ${challengeDraft.length !== 6 ? 'disabled' : ''}>この編成を決定 (${challengeDraft.length}/6)</button></div></section></div>`;
 }
 function refreshChallengeBuilderDom() {
     const modal = document.querySelector('.challenge-builder'); if (!modal || !challengeDraft) return;
@@ -148,7 +203,7 @@ function refreshChallengeBuilderDom() {
     const selected = modal.querySelector('.challenge-selected'); if (selected) selected.innerHTML = challengeSelectedChips();
     const remaining = modal.querySelector('.muted b'); if (remaining) remaining.textContent = String(6 - challengeDraft.length);
     const confirmButton = modal.querySelector('button.primary-btn[data-act="challengeCustomConfirm"]');
-    if (confirmButton) { confirmButton.disabled = challengeDraft.length !== 6; confirmButton.textContent = `独自編成を決定 (${challengeDraft.length}/6)` }
+    if (confirmButton) { confirmButton.disabled = challengeDraft.length !== 6; confirmButton.textContent = `この編成を決定 (${challengeDraft.length}/6)` }
 }
 function renderChallenge1() {
     const progress = getChallenge1Progress();
@@ -157,7 +212,7 @@ function renderChallenge1() {
     const unlocked = i => i === 0 || progress.completed.includes(i - 1);
     const next = labels.findIndex((_, i) => unlocked(i) && !progress.completed.includes(i));
     return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1" class="on"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 1</p><h1>チャレンジクエスト <span>Lv.1</span></h1><p>6つの編成と順番に対戦します。勝利すると次の編成が解放され、ログイン中は進行状況をクラウドに同期し、未ログイン時はこのブラウザに保存します。</p></section>
-    ${renderChallengeFormationPanel('対戦相手は各ステージで固定です。', 1)}
+    ${renderChallengeFormationPanel('対戦相手は各ステージで固定です。', 1)}${renderChallengeDeckPanel(1)}
     <div class="challenge-stage-list">${labels.map((name, i) => { const done = progress.completed.includes(i), open = unlocked(i), f = FORMATIONS.find(x => x.key === CHALLENGE1_ORDER[i]); return `<article class="panel challenge-stage ${done ? 'is-cleared' : ''} ${!open ? 'is-locked' : ''}"><div class="challenge-stage-number">${done ? '✓' : String(i + 1).padStart(2, '0')}</div><div class="challenge-stage-info"><p class="eyebrow">STAGE ${i + 1} · ${f?.name || ''}</p><h2>${name}編成</h2><p>${desc[i]}</p></div><div class="challenge-stage-action">${done ? `<span class="clear-label">突破済み</span><button class="line-btn" data-act="challengeStart" data-stage="${i}">再挑戦</button>` : open ? `<button class="primary-btn" data-act="challengeStart" data-stage="${i}">${i === next ? '挑戦する' : '再挑戦する'}</button>` : '<span class="locked-label">未解放</span>'}</div></article>` }).join('')}</div>
     <div class="challenge-footer"><span>突破状況 <b>${progress.completed.length}/6</b></span><button class="line-btn" data-act="challengeReset">進行状況をリセット</button></div>`;
 }
@@ -168,7 +223,7 @@ function renderChallenge2() {
     const unlocked=i=>i===0||progress.completed.includes(i-1);
     const next=labels.findIndex((_,i)=>unlocked(i)&&!progress.completed.includes(i));
     return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="on"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 2</p><h1>チャレンジクエスト <span>Lv.2</span></h1><p>強化編成6チームとの連戦です。Lv.1とは別に突破状況を保存します。勝利すると次の編成が解放されます。</p></section>
-    ${renderChallengeFormationPanel('相手は強化版カード No.1200〜1235 で固定されています。', 2)}
+    ${renderChallengeFormationPanel('相手は強化版カード No.1200〜1235 で固定されています。', 2)}${renderChallengeDeckPanel(2)}
     <div class="challenge-stage-list">${labels.map((name,i)=>{const done=progress.completed.includes(i),open=unlocked(i),f=CHALLENGE2_FORMATIONS.find(x=>x.key===CHALLENGE2_ORDER[i]);return `<article class="panel challenge-stage ${done?'is-cleared':''} ${!open?'is-locked':''}"><div class="challenge-stage-number">${done?'✓':String(i+1).padStart(2,'0')}</div><div class="challenge-stage-info"><p class="eyebrow">STAGE ${i+1} · ${f?.name||''}</p><h2>${name}編成</h2><p>${desc[i]}</p></div><div class="challenge-stage-action">${done?`<span class="clear-label">突破済み</span><button class="line-btn" data-act="challenge2Start" data-stage="${i}">再挑戦</button>`:open?`<button class="primary-btn" data-act="challenge2Start" data-stage="${i}">${i===next?'挑戦する':'再挑戦する'}</button>`:'<span class="locked-label">未解放</span>'}</div></article>`}).join('')}</div>
     <div class="challenge-footer"><span>突破状況 <b>${progress.completed.length}/6</b></span><button class="line-btn" data-act="challenge2Reset">進行状況をリセット</button></div>`;
 }
@@ -250,10 +305,11 @@ async function handleAction(el) {
         case 'challengeFormation': game = null; config.view = 'battle'; render(); return;
         case 'challengeCustomOpen': openChallengeBuilder(); return;
         case 'challengeCustomCancel': challengeDraft = null; render(); return;
-        case 'challengeCustomConfirm': if (!validChallengeFormation(challengeDraft, challengeCurrentLevel())) return; config.challengePicks = challengeDraft.slice(); challengeDraft = null; saveConfig(); render(); return;
-        case 'challengeCustomClear': config.challengePicks = null; saveConfig(); render(); return;
+        case 'challengeCustomConfirm': { const level = challengeCurrentLevel(); if (!validChallengeFormation(challengeDraft, level)) return; ensureChallengeFormationState()[level] = challengeDraft.slice(); challengeDraft = null; saveConfig(); render(); return; }
+        case 'challengeFormationReset': { const level = challengeCurrentLevel(); if (!confirm(`チャレンジLv.${level}編成を初期編成（反撃プリセット）に戻しますか？通常対戦の編成には影響しません。`)) return; ensureChallengeFormationState()[level] = challengeDefaultFormation(); saveConfig(); render(); return; }
+        case 'challengeDeckOpen': openChallengeDeckEditor(); render(); return;
         case 'challengeDraftClear': if (!challengeDraft) return; challengeDraft = []; refreshChallengeBuilderDom(); return;
-        case 'challengeToggle': { if (!challengeDraft) return; const id = Number(el.dataset.id); if (challengeDraft.includes(id)) challengeDraft = challengeDraft.filter(x => x !== id); else if (!challengePool().some(c => c.id === id)) return; else if (challengeDraft.length < 6) challengeDraft.push(id); else { alert('独自編成は6人までです。外してから選んでください'); return } refreshChallengeBuilderDom(); return }
+        case 'challengeToggle': { if (!challengeDraft) return; const id = Number(el.dataset.id); if (challengeDraft.includes(id)) challengeDraft = challengeDraft.filter(x => x !== id); else if (!challengePool().some(c => c.id === id)) return; else if (challengeDraft.length < 6) challengeDraft.push(id); else { alert('チャレンジ編成は6人までです。外してから選んでください'); return } refreshChallengeBuilderDom(); return }
         case 'challengeStart': {
             challengeRunLevel='challenge1';
             const stage = Number(el.dataset.stage);
@@ -261,7 +317,6 @@ async function handleAction(el) {
             if (!Number.isInteger(stage) || stage < 0 || stage >= CHALLENGE1_ORDER.length || (stage > 0 && !progress.completed.includes(stage - 1))) { alert('このステージはまだ解放されていません。'); return; }
             config.challengeLevel = 1;
             if (!challengeStartFormationCheck(1)) return;
-            if (!challengeCustomActive(1) && config.picks[0]?.length !== 6) { alert('挑戦する編成を6人設定してください。'); openChallengeBuilder(); return; }
             const formation = FORMATIONS.find(f => f.key === CHALLENGE1_ORDER[stage]);
             if (!formation) return;
             const previous = { mode: config.mode, aiDifficulty: config.aiDifficulty, enemyPicks: config.picks[1].slice() };
@@ -274,7 +329,6 @@ async function handleAction(el) {
             if(!Number.isInteger(stage)||stage<0||stage>=CHALLENGE2_ORDER.length||(stage>0&&!progress.completed.includes(stage-1))){alert('このステージはまだ解放されていません。');return;}
             config.challengeLevel=2;
             if(!challengeStartFormationCheck(2))return;
-            if(!challengeCustomActive(2)&&config.picks[0]?.length!==6){alert('挑戦する編成を6人設定してください。');openChallengeBuilder();return;}
             const formation=CHALLENGE2_FORMATIONS.find(f=>f.key===CHALLENGE2_ORDER[stage]);if(!formation)return;
             const previous={mode:config.mode,aiDifficulty:config.aiDifficulty,enemyPicks:config.picks[1].slice()};
             config.mode='ai';config.picks[1]=formation.ids.slice();config.aiDifficulty='hard';const restoreFormation=applyChallengeFormation(2);challengeRunLevel='challenge2';challengeRunStage=stage;plannedChoices=[];startMatch();challengeRunStage=null;challengeRunLevel='challenge1';
@@ -283,7 +337,7 @@ async function handleAction(el) {
         case 'challenge2Reset': if(confirm('チャレンジLv.2の突破状況をすべてリセットしますか？')){saveChallenge2Progress({completed:[]},true);render();}return;
         case 'challengeReset': if (confirm('チャレンジLv.1の突破状況をすべてリセットしますか？')) { saveChallenge1Progress({ completed: [] }, { replace: true }); render(); } return;
         case 'new': if (game && game.phase !== 'ended' && !confirm('進行中の対戦を終了し、新規対戦を作成しますか？')) return; game = null; localStorage.removeItem(LSKEY); config.view = 'battle'; selected = null; plannedChoices = []; passPending = false; config.showDetails = null; config.editorSide = null; render(); return;
-        case 'again': plannedChoices = []; startMatch(); return;
+        case 'again': if (!normalBattleStartCheck()) return; plannedChoices = []; startMatch(); return;
         case 'presetQuick': presetSide = Number(el.dataset.side); presetEditingId = null; config.view = 'presets'; presetNotice = '名前を入力して保存できます。'; render(); return;
         case 'presetSide': presetSide = Number(el.dataset.side); presetEditingId = null; render(); return;
         case 'presetSave': { let nm = $('#presetName')?.value || '', include = !!$('#presetWithDeck')?.checked; let x = saveNamedFormation(nm, presetSide, include, presetEditingId); presetNotice = `「${x.name}」を保存しました。青・赤どちらのチームにも呼び出せます。`; render(); return }
@@ -302,16 +356,17 @@ async function handleAction(el) {
         case 'deckOpen': openDeckEditor(Number(el.dataset.side), true); render(); return;
         case 'deckSide': openDeckEditor(Number(el.dataset.side), true); render(); return;
         case 'deckStep': changeDeckCount(el.dataset.card, Number(el.dataset.delta)); render(); return;
-        case 'deckAuto': deckDraft = deckRecommended(config.picks[deckEditSide]); deckNotice = 'チームに合わせて自動配分しました。保存すると次の対戦で使用されます。'; render(); return;
+        case 'deckAuto': deckDraft = deckRecommended(deckEditFormationIds()); deckNotice = (deckEditTarget === 'challenge' ? 'チャレンジ編成' : 'チーム') + 'に合わせて自動配分しました。保存すると次の対戦で使用されます。'; render(); return;
         case 'deckZero': if (!confirm('すべてのカード枚数を0枚にしますか？')) return; deckDraft = Object.fromEntries(DECK_CARD_TYPES.map(x => [x, 0])); deckNotice = '枚数をリセットしました。'; render(); return;
-        case 'deckSave': { let report = validateDeckCounts(deckDraft); if (!report.valid) { deckNotice = '保存できません：' + report.errors.join('／'); render(); return; } deckSlots[deckEditSide] = deckExpand(deckDraft); saveDeckSlots(); deckNotice = '保存しました。次の新規対戦からこの60枚デッキを使用します。'; render(); return }
-        case 'deckReset': { if (!confirm('このチームのカスタムデッキを解除し、自動編成に戻しますか？')) return; deckSlots[deckEditSide] = null; saveDeckSlots(); deckDraft = deckRecommended(config.picks[deckEditSide]); deckNotice = '自動編成に戻しました。'; render(); return }
+        case 'deckSave': { let report = validateDeckCounts(deckDraft); if (!report.valid) { deckNotice = '保存できません：' + report.errors.join('／'); render(); return; } if (deckEditTarget === 'challenge') { challengeDeck = deckExpand(deckDraft); saveChallengeDeck(); deckNotice = '保存しました。次のチャレンジからこの60枚デッキを使用します（通常対戦には影響しません）。'; } else { deckSlots[deckEditSide] = deckExpand(deckDraft); saveDeckSlots(); deckNotice = '保存しました。次の新規対戦からこの60枚デッキを使用します。'; } render(); return }
+        case 'deckReset': { if (deckEditTarget === 'challenge') { if (!confirm('チャレンジ専用デッキを解除し、自動作成に戻しますか？')) return; challengeDeck = null; saveChallengeDeck(); } else { if (!confirm('このチームのカスタムデッキを解除し、自動編成に戻しますか？')) return; deckSlots[deckEditSide] = null; saveDeckSlots(); } deckDraft = deckRecommended(deckEditFormationIds()); deckNotice = '自動編成に戻しました。'; render(); return }
         case 'deckCopy': { let target = 1 - deckEditSide, report = validateDeckCounts(deckDraft); if (!report.valid) { deckNotice = '60枚の有効なデッキを作成してからコピーしてください。'; render(); return; } deckSlots[target] = deckExpand(deckDraft); saveDeckSlots(); deckNotice = sideLabel(target) + 'へ60枚の構成をコピーしました。'; render(); return }
-        case 'deckExport': downloadData('うちのTCG_保存デッキ.json', JSON.stringify({ format: 'uttenai-tcg-decks-v1', decks: deckSlots }, null, 2)); return;
+        case 'deckExport': downloadData('うちのTCG_保存デッキ.json', JSON.stringify({ format: 'uttenai-tcg-decks-v1', decks: deckSlots, challengeDeck: validateDeckArray(challengeDeck) ? challengeDeck : null }, null, 2)); return;
         case 'editor': config.editorSide = Number(el.dataset.side); queryText = ''; heroFilter = 'all'; render(); return;
         case 'closeEditor': if (activeRoster(config.editorSide)?.length !== (config.ruleMode === 'casual' ? 3 : 6)) return; config.editorSide = null; saveConfig(); render(); return;
         case 'toggleHero': {
             let s = Number(el.dataset.side), id = Number(el.dataset.id), arr = activeRoster(s), limit = config.ruleMode === 'casual' ? 3 : 6, key = config.ruleMode === 'casual' ? 'casualPicks' : 'picks';
+            if (isChallengeOnlyCardId(id) && !arr.includes(id)) { alert('1100番台以降のキャラクターは通常対戦では使用できません（チャレンジ専用です）'); return }
             if (arr.includes(id)) config[key][s] = arr.filter(x => x !== id);
             else if (arr.length < limit) arr.push(id);
             else { alert(`1チーム${limit}人までです。外してから選んでください`); return }
@@ -335,7 +390,7 @@ async function handleAction(el) {
         }
         case 'detail': config.showDetails = Number(el.dataset.id); render(); return;
         case 'closeDetail': config.showDetails = null; render(); return;
-        case 'start': if ([0, 1].some(s => activeRoster(s).length !== (config.ruleMode === 'casual' ? 3 : 6))) { alert(config.ruleMode === 'casual' ? '両チーム3人ずつ選択してください' : '両チーム6人ずつ選択してください'); return } plannedChoices = []; startMatch(); return;
+        case 'start': if (!normalBattleStartCheck()) return; if ([0, 1].some(s => activeRoster(s).length !== (config.ruleMode === 'casual' ? 3 : 6))) { alert(config.ruleMode === 'casual' ? '両チーム3人ずつ選択してください' : '両チーム6人ずつ選択してください'); return } plannedChoices = []; startMatch(); return;
         case 'pick': { let uid = el.dataset.uid; if (plannedChoices.length !== 3) plannedChoices = normalizeFieldSlots(plannedChoices); const at = plannedChoices.indexOf(uid); if (at >= 0) plannedChoices[at] = null; else { const empty = plannedChoices.indexOf(null); if (empty >= 0) plannedChoices[empty] = uid; else alert('出場できるのは3人までです') } render(); return }
         case 'movePick': { const i = Number(el.dataset.index), to = i + Number(el.dataset.dir); if (plannedChoices.length === 3 && plannedChoices[i] && to >= 0 && to <= 2) { [plannedChoices[i], plannedChoices[to]] = [plannedChoices[to], plannedChoices[i]] } render(); return }
         case 'confirmLineup': { let chosen = plannedChoices.slice(); plannedChoices = []; commitSelection(game.currentSelectSide, chosen); return }
