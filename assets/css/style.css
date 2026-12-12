@@ -830,6 +830,70 @@ a {
     font-size: 11px
 }
 
+/* HABS実効値：基礎値より高い値は緑、低い値は赤。差分は小さく併記する */
+.stat-val.up {
+    color: #7fe3ae
+}
+
+.stat-val.down {
+    color: #ff9d9d
+}
+
+.stat-delta {
+    font-size: 9px;
+    font-weight: 700;
+    white-space: nowrap
+}
+
+.stat-delta.up {
+    color: #7fe3ae
+}
+
+.stat-delta.down {
+    color: #ff9d9d
+}
+
+.hp-label .stat-delta {
+    font-size: 10px
+}
+
+.bench-list>span small.bench-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: 11px;
+    color: #8fa9bd
+}
+
+.bench-stats b {
+    color: #d2e6f1;
+    font-size: 11px
+}
+
+.bench-stats .stat-val.up {
+    color: #7fe3ae
+}
+
+.bench-stats .stat-val.down {
+    color: #ff9d9d
+}
+
+.bench-list>span small.bench-note {
+    display: inline;
+    margin-top: 0;
+    color: #ffd9a8
+}
+
+.detail-effective .detail-stats {
+    margin: 10px 0 6px
+}
+
+.detail-effective .detail-hp-now {
+    font-size: 12px;
+    font-style: normal;
+    color: #94bdd1
+}
+
 .badges {
     min-height: 22px;
     display: flex;
