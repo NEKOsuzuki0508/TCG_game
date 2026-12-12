@@ -921,6 +921,43 @@ a {
     color: #c0b8f9
 }
 
+.mini-tag.shield {
+    background: #1d4e6b;
+    color: #a5e3ff;
+    font-weight: 700
+}
+
+.mini-tag.barrier {
+    background: #274b73;
+    color: #bcd9ff;
+    font-weight: 700
+}
+
+.mini-tag.armor {
+    background: #3d5a80;
+    color: #d6ecff;
+    font-weight: 700
+}
+
+.bench-list .mini-tag {
+    margin-left: 4px;
+    vertical-align: middle
+}
+
+.detail-shield {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin: 6px 0 0;
+    font-size: 13px
+}
+
+.detail-shield-note {
+    color: #94bdd1;
+    font-size: 12px
+}
+
 .mini-tag.mark {
     background: #215850;
     color: #8be5db
