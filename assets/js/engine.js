@@ -58,7 +58,7 @@ const CHALLENGE2_ORDER = ['counter','burn','status','combo','spread','mag'];
 const CHALLENGE2_ORDER_V1 = ['counter','spread','burn','status','mag','combo'];
 const CHALLENGE2_ORDER_VERSION = 2;
 // Lv.2敵HP補正（編成キー別）。開幕処理後に敵チームのみ hp/maxHp/turnStartHp へ乗算する。
-const CHALLENGE2_ENEMY_HP_MULTIPLIER = { counter: 2.5, spread: 1.5, burn: 8, status: 3.125, mag: 1, combo: 1.375 };
+const CHALLENGE2_ENEMY_HP_MULTIPLIER = { counter: 1.175, spread: 1.25, burn: 3.0625, status: 1.6875, mag: 0.28, combo: 0.8 };
 function getChallenge2Progress(){try{return cleanChallenge2Progress(JSON.parse(localStorage.getItem(CHALLENGE2_PROGRESS_KEY)||'null'))}catch(_){return {completed:[],orderVersion:CHALLENGE2_ORDER_VERSION}}}
 let challenge2CloudRevision=null,challenge2CloudReady=false,challenge2CloudQueue=Promise.resolve();
 function cleanChallenge2Progress(p){let a=Array.isArray(p?.completed)?p.completed.filter(n=>Number.isInteger(n)&&n>=0&&n<6):[];if(p?.orderVersion!==CHALLENGE2_ORDER_VERSION){a=a.map(i=>CHALLENGE2_ORDER.indexOf(CHALLENGE2_ORDER_V1[i])).filter(i=>i>=0)}return {completed:[...new Set(a)].sort((a,b)=>a-b),orderVersion:CHALLENGE2_ORDER_VERSION}}
