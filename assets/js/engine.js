@@ -49,17 +49,24 @@ const CHALLENGE1_ORDER_VERSION = 2;
 let challengeRunStage = null;
 let challengeRunLevel = 'challenge1';
 const CHALLENGE2_PROGRESS_KEY = 'tcg_challenge2_progress_v1';
-const CHALLENGE2_ORDER = ['counter','spread','burn','status','mag','combo'];
-function getChallenge2Progress(){try{const x=JSON.parse(localStorage.getItem(CHALLENGE2_PROGRESS_KEY)||'null');const a=Array.isArray(x?.completed)?x.completed.filter(n=>Number.isInteger(n)&&n>=0&&n<6):[];return {completed:[...new Set(a)].sort((a,b)=>a-b)}}catch(_){return {completed:[]}}}
+// Lv.2ステージ順（2026-12-13変更）: 反撃→燃焼→状態異常→連撃→拡散→磁気
+// （同名禁止＋1100番台1体まで＋敵HP補正での測定勝率の易しい順）。
+// 進行状況はステージ番号で保存されるため、旧順序の記録は編成キー経由で新番号へ移行する。
+const CHALLENGE2_ORDER = ['counter','burn','status','combo','spread','mag'];
+const CHALLENGE2_ORDER_V1 = ['counter','spread','burn','status','mag','combo'];
+const CHALLENGE2_ORDER_VERSION = 2;
+// Lv.2敵HP補正（編成キー別）。開幕処理後に敵チームのみ hp/maxHp/turnStartHp へ乗算する。
+const CHALLENGE2_ENEMY_HP_MULTIPLIER = { counter: 2.5, spread: 1.375, burn: 8, status: 2.75, mag: 1, combo: 1.625 };
+function getChallenge2Progress(){try{return cleanChallenge2Progress(JSON.parse(localStorage.getItem(CHALLENGE2_PROGRESS_KEY)||'null'))}catch(_){return {completed:[],orderVersion:CHALLENGE2_ORDER_VERSION}}}
 let challenge2CloudRevision=null,challenge2CloudReady=false,challenge2CloudQueue=Promise.resolve();
-function cleanChallenge2Progress(p){const a=Array.isArray(p?.completed)?p.completed.filter(n=>Number.isInteger(n)&&n>=0&&n<6):[];return {completed:[...new Set(a)].sort((a,b)=>a-b)}}
+function cleanChallenge2Progress(p){let a=Array.isArray(p?.completed)?p.completed.filter(n=>Number.isInteger(n)&&n>=0&&n<6):[];if(p?.orderVersion!==CHALLENGE2_ORDER_VERSION){a=a.map(i=>CHALLENGE2_ORDER.indexOf(CHALLENGE2_ORDER_V1[i])).filter(i=>i>=0)}return {completed:[...new Set(a)].sort((a,b)=>a-b),orderVersion:CHALLENGE2_ORDER_VERSION}}
 function writeChallenge2ProgressLocal(p){const clean=cleanChallenge2Progress(p);try{localStorage.setItem(CHALLENGE2_PROGRESS_KEY,JSON.stringify(clean))}catch(_){}return clean}
 async function syncChallenge2ProgressFromCloud(){
  if(!accountUser||typeof accountGetChallengeProgress!=='function')return;
  challenge2CloudReady=false;
  try{
   const remote=await accountGetChallengeProgress('challenge2');challenge2CloudRevision=Number.isSafeInteger(remote.revision)?remote.revision:0;
-  if(remote.data&&typeof remote.data==='object'&&Array.isArray(remote.data.completed))writeChallenge2ProgressLocal(remote.data);
+  if(remote.data&&typeof remote.data==='object'&&Array.isArray(remote.data.completed)){const migrated=writeChallenge2ProgressLocal(remote.data);if(remote.data.orderVersion!==CHALLENGE2_ORDER_VERSION){const saved=await accountSaveChallengeProgress('challenge2',migrated,challenge2CloudRevision);challenge2CloudRevision=saved.revision;}}
   else{const local=getChallenge2Progress();if(local.completed.length){const saved=await accountSaveChallengeProgress('challenge2',local,challenge2CloudRevision);challenge2CloudRevision=saved.revision;}}
   challenge2CloudReady=true;
  }catch(error){challenge2CloudReady=false;console.warn('チャレンジLv.2進行状況のクラウド取得に失敗しました。',error);accountNotice='チャレンジLv.2進行状況をクラウドから取得できませんでした：'+error.message;}
@@ -75,7 +82,7 @@ function queueChallenge2CloudSave(progress,replace=false){
    catch(error){
     if(error.status!==409)throw error;
     const latest=await accountGetChallengeProgress('challenge2');challenge2CloudRevision=latest.revision||0;
-    if(!replace&&Array.isArray(latest.data?.completed)){data=cleanChallenge2Progress({completed:latest.data.completed.concat(snapshot.completed)});writeChallenge2ProgressLocal(data);}
+    if(!replace&&Array.isArray(latest.data?.completed)){data=cleanChallenge2Progress({completed:cleanChallenge2Progress(latest.data).completed.concat(snapshot.completed),orderVersion:CHALLENGE2_ORDER_VERSION});writeChallenge2ProgressLocal(data);}
     const saved=await accountSaveChallengeProgress('challenge2',data,challenge2CloudRevision);challenge2CloudRevision=saved.revision;
    }
   }catch(error){console.warn('チャレンジLv.2進行状況のクラウド保存に失敗しました。',error);accountNotice='チャレンジLv.2進行状況をクラウドに保存できませんでした：'+error.message;}
@@ -454,6 +461,8 @@ function startMatch() {
   for (let side = 0; side < 2; side++) { if (Number.isInteger(challengeRunStage)) { if (side === 0 && typeof challengeDeck !== 'undefined' && validateDeckArray(challengeDeck)) log('青：チャレンジ専用の60枚カスタムデッキを使用'); } else if (validateDeckArray(deckSlots[side])) log(`${side ? '赤' : '青'}：保存済みの60枚カスタムデッキを使用`); draw(side, 5); }
   for (let side = 0; side < 2; side++)for (let h of game.players[side].team) { let tr = HERO_MAP[h.id]?.traitEffect; if (tr === 'opening_draw') draw(side, 1) }
   if (typeof sourceStartMatch === 'function') sourceStartMatch(); if(typeof enemy1100StartMatch==='function')enemy1100StartMatch(); if(typeof challenge2StartMatch==='function')challenge2StartMatch();
+  // Lv.2敵HP補正: 開幕処理（HP+50%等）の後に敵チームのみへ倍率を掛ける。
+  if (game.challenge?.id === 'challenge2') { const mult = CHALLENGE2_ENEMY_HP_MULTIPLIER[game.challenge.formation] || 1; if (mult !== 1) { for (const h of game.players[1].team) { h.hp = Math.round(h.hp * mult); h.maxHp = Math.round(h.maxHp * mult); h.turnStartHp = Math.round(h.turnStartHp * mult) } log(`チャレンジLv.2補正：敵のHPが×${mult}になっています`); } }
   beginRound(); config.view = 'battle'; render()
 }
 function beginRound() { if (checkVictory()) return; game.turn++; game.phase = 'select'; game.planned = [null, null]; game.currentSelectSide = 0; game.current = null; selected = null; dropRoundFlags(); for (let p of game.players) for (let h of p.team) { h.turnStartHp = h.hp; h.damageTakenThisTurn = 0; h.acted = false } const drawCount = game.ruleMode === 'casual' ? 1 : 2; for (let side = 0; side < 2; side++)draw(side, drawCount); if (typeof sourceTurnStart === 'function') sourceTurnStart(); officialTraitTurnStart(); if (game.phase === 'ended') return; log(`━━ ターン${game.turn} 開始：各プレイヤー${drawCount}枚ドロー`); persist() }

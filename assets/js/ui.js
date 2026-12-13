@@ -143,7 +143,17 @@ function isInitialTierId(id) { return id >= 1100 && id <= 1135 }
 function challengePool(level = challengeCurrentLevel()) { return CARD_DATA.filter(c => c.userAdded || (c.id >= 1 && c.id <= 99) || (c.id >= 1000 && c.id <= 1035) || (challengeInitialUnlocked(level) && isInitialTierId(c.id))) }
 // そのレベルで「保存しておける」候補（Lv.2は未解放でも1100番台入り編成を保持できる）。
 function challengeStorablePool(level) { return CARD_DATA.filter(c => c.userAdded || (c.id >= 1 && c.id <= 99) || (c.id >= 1000 && c.id <= 1035) || (level === 2 && isInitialTierId(c.id))) }
-function validChallengeFormation(ids, level = challengeCurrentLevel()) { if (!Array.isArray(ids) || ids.length !== 6 || new Set(ids).size !== 6) return false; const pool = new Set(challengePool(level).map(c => c.id)); return ids.every(id => pool.has(id)) }
+// Lv.2編成制限: 同名キャラクターの重複禁止（1000+iと1100+iは同名、追加登録カードも名前で判定）と
+// 1100番台（初期版）は1体まで。違反理由を文字列で返し、問題なければ null。
+function challengeLv2RestrictionViolation(ids) {
+    if (!Array.isArray(ids)) return null;
+    const names = ids.map(id => HERO_MAP[id]?.name).filter(Boolean);
+    const dup = names.find((n, i) => names.indexOf(n) !== i);
+    if (dup) return `Lv.2では同名キャラクター（${dup}）の重複編成はできません。`;
+    if (ids.filter(isInitialTierId).length > 1) return 'Lv.2では1100番台（初期版）は1体までです。';
+    return null;
+}
+function validChallengeFormation(ids, level = challengeCurrentLevel()) { if (!Array.isArray(ids) || ids.length !== 6 || new Set(ids).size !== 6) return false; const pool = new Set(challengePool(level).map(c => c.id)); if (!ids.every(id => pool.has(id))) return false; return level !== 2 || !challengeLv2RestrictionViolation(ids) }
 function normalizeChallengeFormation(ids, level) {
     const pool = new Set(challengeStorablePool(level).map(c => c.id));
     const kept = [...new Set((Array.isArray(ids) ? ids : []).filter(id => pool.has(id)))].slice(0, 6);
@@ -175,8 +185,11 @@ function applyChallengeFormation(level = challengeCurrentLevel()) { const previo
 function challengeStartFormationCheck(level) {
     if (challengeFormationUsable(level)) return true;
     const ids = challengeFormationIds(level);
+    const violation = level === 2 ? challengeLv2RestrictionViolation(ids) : null;
     alert(level === 2 && ids.some(isInitialTierId) && !challenge1AllCleared()
         ? 'チャレンジLv.2編成には1100番台（初期版）が含まれますが、Lv.1を全ステージ突破していないため使用できません。編成を選び直してください（1100番台入り編成は解放後にそのまま使えます）。'
+        : violation
+        ? `チャレンジLv.2編成が制限に違反しています。${violation}編成を選び直してください（保存済み編成は保持されます）。`
         : `チャレンジLv.${level}編成に使用できないキャラクターが含まれています。編成を選び直してください。`);
     openChallengeBuilder();
     return false;
@@ -187,8 +200,11 @@ function renderChallengeFormationPanel(note, level = challengeCurrentLevel()) {
     const unlockNote = level === 2
         ? (cleared ? 'Lv.1全クリ特典として、1100番台（初期版）もチャレンジ編成で使用できます（Lv.2のみ）。' : `1100番台（初期版）は、Lv.1を全ステージ突破するとLv.2のチャレンジ編成でのみ使用できるようになります（Lv.1突破状況 ${getChallenge1Progress().completed.length}/6）。`)
         : (cleared ? '1100番台（初期版）はLv.2のチャレンジ編成でのみ使用できます（Lv.1では使用できません）。' : `Lv.1を全ステージ突破すると、Lv.2のチャレンジ編成で1100番台（初期版）が使用できるようになります（突破状況 ${getChallenge1Progress().completed.length}/6）。`);
+    const violation = level === 2 ? challengeLv2RestrictionViolation(ids) : null;
     const message = usable
         ? `チャレンジLv.${level}専用の編成です（通常対戦の青チーム編成とは独立に、このブラウザに保存されます）。`
+        : violation
+        ? `保存済みのチャレンジ編成はLv.2制限に違反しています。${violation}「編成を変更」で選び直してください（編成は保持されます）。`
         : '保存済みのチャレンジ編成は現在の条件では使用できません。「編成を変更」で選び直してください。';
     return `<section class="panel"><div class="section-top"><div><p class="eyebrow">YOUR FORMATION</p><h2>挑戦する自分の編成（Lv.${level}専用）</h2></div><div class="challenge-formation-actions"><button class="small-outline" data-act="challengeCustomOpen">編成を変更</button><button class="small-outline" data-act="challengeFormationReset">初期編成に戻す</button></div></div><div class="roster-preview">${ids.map(id => `<span class="roster-mini" data-act="detail" data-id="${id}">${escapeHTML(HERO_MAP[id]?.name || `No.${id}`)}</span>`).join('')}</div><p class="muted">${message}${unlockNote}${note}</p></section>`;
 }
@@ -212,15 +228,20 @@ function renderChallengeBuilder() {
     const cards = challengePool(level).filter(c => inPool(c) && (!challengeQuery || c.name.includes(challengeQuery) || (c.role || '').includes(challengeQuery) || (c.archetype || '').includes(challengeQuery)));
     const hasAdded = CARD_DATA.some(c => c.userAdded);
     const unlockHint = initialUnlocked ? '（1100番台はLv.2のみ使用可）' : level === 2 ? ' 1100番台（初期版）はLv.1を全ステージ突破するとLv.2でのみ解放されます。' : cleared ? ' 1100番台（初期版）はLv.2でのみ使用できます。' : ' Lv.1を全ステージ突破するとLv.2のみ1100番台（初期版）が解放されます。';
-    return `<div class="veil"><section class="modal roster-editor challenge-builder"><div class="modal-title"><div><p class="eyebrow">CHALLENGE FORMATION · LV.${level}</p><h2>チャレンジ編成（Lv.${level}専用）</h2></div><button class="close-btn" data-act="challengeCustomCancel" aria-label="キャンセル">×</button></div><p class="muted">公式ロスター（No.1〜99）と1000番台（調整版）${initialUnlocked ? '、1100番台（初期版）' : ''}${hasAdded ? '、追加登録カード' : ''}から6人選択します。残り <b>${6 - challengeDraft.length}</b> 人${unlockHint}</p><div class="challenge-selected">${challengeSelectedChips()}</div><div class="roster-filters"><input id="challengeSearch" data-act="challengeSearch" placeholder="キャラクターを検索" value="${escapeHTML(challengeQuery)}"><select id="challengeFilter" data-act="challengeFilter"><option value="all" ${challengePoolFilter === 'all' ? 'selected' : ''}>すべて</option><option value="official" ${challengePoolFilter === 'official' ? 'selected' : ''}>公式ロスター</option><option value="extra" ${challengePoolFilter === 'extra' ? 'selected' : ''}>1000番台（調整版）</option>${initialUnlocked ? `<option value="initial" ${challengePoolFilter === 'initial' ? 'selected' : ''}>1100番台（初期版）</option>` : `<option value="initial" disabled>1100番台（初期版）🔒 ${level === 2 ? 'Lv.1全クリで解放' : 'Lv.2のみ'}</option>`}${hasAdded ? `<option value="added" ${challengePoolFilter === 'added' ? 'selected' : ''}>追加登録カード</option>` : ''}</select></div><div class="roster-grid">${cards.map(c => { const checked = challengeDraft.includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="challengeToggle" data-id="${c.id}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }).join('') || '<p class="muted">該当するキャラクターがいません。</p>'}</div><div class="challenge-builder-actions"><button class="line-btn" data-act="challengeCustomCancel">キャンセル</button><button class="line-btn" data-act="challengeDraftClear">全て外す</button><button class="primary-btn" data-act="challengeCustomConfirm" ${challengeDraft.length !== 6 ? 'disabled' : ''}>この編成を決定 (${challengeDraft.length}/6)</button></div></section></div>`;
+    const lv2Rule = level === 2 ? ' Lv.2では同名キャラクターの重複編成はできず、1100番台は1体までです。' : '';
+    const violation = level === 2 ? challengeLv2RestrictionViolation(challengeDraft) : null;
+    return `<div class="veil"><section class="modal roster-editor challenge-builder"><div class="modal-title"><div><p class="eyebrow">CHALLENGE FORMATION · LV.${level}</p><h2>チャレンジ編成（Lv.${level}専用）</h2></div><button class="close-btn" data-act="challengeCustomCancel" aria-label="キャンセル">×</button></div><p class="muted">公式ロスター（No.1〜99）と1000番台（調整版）${initialUnlocked ? '、1100番台（初期版）' : ''}${hasAdded ? '、追加登録カード' : ''}から6人選択します。残り <b>${6 - challengeDraft.length}</b> 人${unlockHint}${lv2Rule}</p><p class="muted challenge-violation" ${violation ? '' : 'hidden'}>${violation ? escapeHTML(violation) : ''}</p><div class="challenge-selected">${challengeSelectedChips()}</div><div class="roster-filters"><input id="challengeSearch" data-act="challengeSearch" placeholder="キャラクターを検索" value="${escapeHTML(challengeQuery)}"><select id="challengeFilter" data-act="challengeFilter"><option value="all" ${challengePoolFilter === 'all' ? 'selected' : ''}>すべて</option><option value="official" ${challengePoolFilter === 'official' ? 'selected' : ''}>公式ロスター</option><option value="extra" ${challengePoolFilter === 'extra' ? 'selected' : ''}>1000番台（調整版）</option>${initialUnlocked ? `<option value="initial" ${challengePoolFilter === 'initial' ? 'selected' : ''}>1100番台（初期版）</option>` : `<option value="initial" disabled>1100番台（初期版）🔒 ${level === 2 ? 'Lv.1全クリで解放' : 'Lv.2のみ'}</option>`}${hasAdded ? `<option value="added" ${challengePoolFilter === 'added' ? 'selected' : ''}>追加登録カード</option>` : ''}</select></div><div class="roster-grid">${cards.map(c => { const checked = challengeDraft.includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="challengeToggle" data-id="${c.id}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }).join('') || '<p class="muted">該当するキャラクターがいません。</p>'}</div><div class="challenge-builder-actions"><button class="line-btn" data-act="challengeCustomCancel">キャンセル</button><button class="line-btn" data-act="challengeDraftClear">全て外す</button><button class="primary-btn" data-act="challengeCustomConfirm" ${challengeDraft.length !== 6 || violation ? 'disabled' : ''}>この編成を決定 (${challengeDraft.length}/6)</button></div></section></div>`;
 }
 function refreshChallengeBuilderDom() {
     const modal = document.querySelector('.challenge-builder'); if (!modal || !challengeDraft) return;
     modal.querySelectorAll('.roster-card[data-id]').forEach(card => { const checked = challengeDraft.includes(Number(card.dataset.id)); card.classList.toggle('checked', checked); const mark = card.querySelector('.roster-check'); if (mark) mark.textContent = checked ? '✓' : '＋' });
     const selected = modal.querySelector('.challenge-selected'); if (selected) selected.innerHTML = challengeSelectedChips();
     const remaining = modal.querySelector('.muted b'); if (remaining) remaining.textContent = String(6 - challengeDraft.length);
+    const violation = challengeCurrentLevel() === 2 ? challengeLv2RestrictionViolation(challengeDraft) : null;
+    const violationEl = modal.querySelector('.challenge-violation');
+    if (violationEl) { violationEl.hidden = !violation; violationEl.textContent = violation || '' }
     const confirmButton = modal.querySelector('button.primary-btn[data-act="challengeCustomConfirm"]');
-    if (confirmButton) { confirmButton.disabled = challengeDraft.length !== 6; confirmButton.textContent = `この編成を決定 (${challengeDraft.length}/6)` }
+    if (confirmButton) { confirmButton.disabled = challengeDraft.length !== 6 || !!violation; confirmButton.textContent = `この編成を決定 (${challengeDraft.length}/6)` }
 }
 function renderChallenge1() {
     const progress = getChallenge1Progress();
@@ -235,11 +256,11 @@ function renderChallenge1() {
 }
 function renderChallenge2() {
     const progress=getChallenge2Progress();
-    const labels=['反撃','拡散','燃焼','状態異常','磁気','連撃'];
-    const desc=['強化された反撃編成との対戦','強化された拡散編成との対戦','強化された燃焼編成との対戦','強化された状態異常編成との対戦','強化された磁気波動編成との対戦','強化された連撃編成との対戦'];
+    const labels=['反撃','燃焼','状態異常','連撃','拡散','磁気'];
+    const desc=['強化された反撃編成との対戦（敵HP×2.5）','強化された燃焼編成との対戦（敵HP×8）','強化された状態異常編成との対戦（敵HP×2.75）','強化された連撃編成との対戦（敵HP×1.625）','強化された拡散編成との対戦（敵HP×1.375）','強化された磁気波動編成との対戦（敵HP×1）'];
     const unlocked=i=>i===0||progress.completed.includes(i-1);
     const next=labels.findIndex((_,i)=>unlocked(i)&&!progress.completed.includes(i));
-    return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="on"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 2</p><h1>チャレンジクエスト <span>Lv.2</span></h1><p>強化編成6チームとの連戦です。Lv.1とは別に突破状況を保存します。勝利すると次の編成が解放されます。</p></section>
+    return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="on"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 2</p><h1>チャレンジクエスト <span>Lv.2</span></h1><p>強化編成6チームとの連戦です。Lv.1とは別に突破状況を保存します。勝利すると次の編成が解放されます。</p><p>Lv.2では同名キャラクターの重複編成はできず、1100番台は1体までです。敵のHPはステージごとに補正されます（反撃×2.5／燃焼×8／状態異常×2.75／連撃×1.625／拡散×1.375／磁気×1）。</p></section>
     ${renderChallengeFormationPanel('相手は強化版カード No.1200〜1235 で固定されています。', 2)}${renderChallengeDeckPanel(2)}
     <div class="challenge-stage-list">${labels.map((name,i)=>{const done=progress.completed.includes(i),open=unlocked(i),f=CHALLENGE2_FORMATIONS.find(x=>x.key===CHALLENGE2_ORDER[i]);return `<article class="panel challenge-stage ${done?'is-cleared':''} ${!open?'is-locked':''}"><div class="challenge-stage-number">${done?'✓':String(i+1).padStart(2,'0')}</div><div class="challenge-stage-info"><p class="eyebrow">STAGE ${i+1} · ${f?.name||''}</p><h2>${name}編成</h2><p>${desc[i]}</p></div><div class="challenge-stage-action">${done?`<span class="clear-label">突破済み</span><button class="line-btn" data-act="challenge2Start" data-stage="${i}">再挑戦</button>`:open?`<button class="primary-btn" data-act="challenge2Start" data-stage="${i}">${i===next?'挑戦する':'再挑戦する'}</button>`:'<span class="locked-label">未解放</span>'}</div></article>`}).join('')}</div>
     <div class="challenge-footer"><span>突破状況 <b>${progress.completed.length}/6</b></span><button class="line-btn" data-act="challenge2Reset">進行状況をリセット</button></div>`;
@@ -337,7 +358,7 @@ async function handleAction(el) {
         case 'challengeFormationReset': { const level = challengeCurrentLevel(); if (!confirm(`チャレンジLv.${level}編成を初期編成（反撃プリセット）に戻しますか？通常対戦の編成には影響しません。`)) return; ensureChallengeFormationState()[level] = challengeDefaultFormation(); saveConfig(); render(); return; }
         case 'challengeDeckOpen': openChallengeDeckEditor(); render(); return;
         case 'challengeDraftClear': if (!challengeDraft) return; challengeDraft = []; refreshChallengeBuilderDom(); return;
-        case 'challengeToggle': { if (!challengeDraft) return; const id = Number(el.dataset.id); if (challengeDraft.includes(id)) challengeDraft = challengeDraft.filter(x => x !== id); else if (!challengePool().some(c => c.id === id)) return; else if (challengeDraft.length < 6) challengeDraft.push(id); else { alert('チャレンジ編成は6人までです。外してから選んでください'); return } refreshChallengeBuilderDom(); return }
+        case 'challengeToggle': { if (!challengeDraft) return; const id = Number(el.dataset.id); if (challengeDraft.includes(id)) challengeDraft = challengeDraft.filter(x => x !== id); else if (!challengePool().some(c => c.id === id)) return; else if (challengeDraft.length >= 6) { alert('チャレンジ編成は6人までです。外してから選んでください'); return } else { const violation = challengeCurrentLevel() === 2 ? challengeLv2RestrictionViolation(challengeDraft.concat(id)) : null; if (violation) { alert(violation); return } challengeDraft.push(id) } refreshChallengeBuilderDom(); return }
         case 'challengeStart': {
             challengeRunLevel='challenge1';
             const stage = Number(el.dataset.stage);
