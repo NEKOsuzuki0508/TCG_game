@@ -245,8 +245,8 @@ function refreshChallengeBuilderDom() {
 }
 function renderChallenge1() {
     const progress = getChallenge1Progress();
-    const labels = ['燃焼', '連撃', '反撃', '状態異常', '拡散', '磁気'];
-    const desc = ['燃焼編成との対戦', '連撃編成との対戦', '反撃編成との対戦', '状態異常編成との対戦', '拡散編成との対戦', '磁気波動編成との対戦'];
+    const labels = ['燃焼', '反撃', '状態異常', '拡散', '連撃', '磁気'];
+    const desc = ['燃焼編成との対戦', '反撃編成との対戦', '状態異常編成との対戦', '拡散編成との対戦', '連撃編成との対戦', '磁気波動編成との対戦'];
     const unlocked = i => i === 0 || progress.completed.includes(i - 1);
     const next = labels.findIndex((_, i) => unlocked(i) && !progress.completed.includes(i));
     return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1" class="on"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 1</p><h1>チャレンジクエスト <span>Lv.1</span></h1><p>6つの編成と順番に対戦します。勝利すると次の編成が解放され、ログイン中は進行状況をクラウドに同期し、未ログイン時はこのブラウザに保存します。</p></section>
@@ -257,10 +257,10 @@ function renderChallenge1() {
 function renderChallenge2() {
     const progress=getChallenge2Progress();
     const labels=['反撃','燃焼','状態異常','連撃','拡散','磁気'];
-    const desc=['強化された反撃編成との対戦（敵HP×2.5）','強化された燃焼編成との対戦（敵HP×8）','強化された状態異常編成との対戦（敵HP×2.75）','強化された連撃編成との対戦（敵HP×1.625）','強化された拡散編成との対戦（敵HP×1.375）','強化された磁気波動編成との対戦（敵HP×1）'];
+    const desc=['強化された反撃編成との対戦（敵HP×2.5）','強化された燃焼編成との対戦（敵HP×8）','強化された状態異常編成との対戦（敵HP×3.125）','強化された連撃編成との対戦（敵HP×1.375）','強化された拡散編成との対戦（敵HP×1.5）','強化された磁気波動編成との対戦（敵HP×1）'];
     const unlocked=i=>i===0||progress.completed.includes(i-1);
     const next=labels.findIndex((_,i)=>unlocked(i)&&!progress.completed.includes(i));
-    return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="on"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 2</p><h1>チャレンジクエスト <span>Lv.2</span></h1><p>強化編成6チームとの連戦です。Lv.1とは別に突破状況を保存します。勝利すると次の編成が解放されます。</p><p>Lv.2では同名キャラクターの重複編成はできず、1100番台は1体までです。敵のHPはステージごとに補正されます（反撃×2.5／燃焼×8／状態異常×2.75／連撃×1.625／拡散×1.375／磁気×1）。</p></section>
+    return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="on"><b>Lv.2</b><small>強化編成</small></button></div><section class="pagehead"><p class="eyebrow">CHALLENGE QUEST · LEVEL 2</p><h1>チャレンジクエスト <span>Lv.2</span></h1><p>強化編成6チームとの連戦です。Lv.1とは別に突破状況を保存します。勝利すると次の編成が解放されます。</p><p>Lv.2では同名キャラクターの重複編成はできず、1100番台は1体までです。敵のHPはステージごとに補正されます（反撃×2.5／燃焼×8／状態異常×3.125／連撃×1.375／拡散×1.5／磁気×1）。</p></section>
     ${renderChallengeFormationPanel('相手は強化版カード No.1200〜1235 で固定されています。', 2)}${renderChallengeDeckPanel(2)}
     <div class="challenge-stage-list">${labels.map((name,i)=>{const done=progress.completed.includes(i),open=unlocked(i),f=CHALLENGE2_FORMATIONS.find(x=>x.key===CHALLENGE2_ORDER[i]);return `<article class="panel challenge-stage ${done?'is-cleared':''} ${!open?'is-locked':''}"><div class="challenge-stage-number">${done?'✓':String(i+1).padStart(2,'0')}</div><div class="challenge-stage-info"><p class="eyebrow">STAGE ${i+1} · ${f?.name||''}</p><h2>${name}編成</h2><p>${desc[i]}</p></div><div class="challenge-stage-action">${done?`<span class="clear-label">突破済み</span><button class="line-btn" data-act="challenge2Start" data-stage="${i}">再挑戦</button>`:open?`<button class="primary-btn" data-act="challenge2Start" data-stage="${i}">${i===next?'挑戦する':'再挑戦する'}</button>`:'<span class="locked-label">未解放</span>'}</div></article>`}).join('')}</div>
     <div class="challenge-footer"><span>突破状況 <b>${progress.completed.length}/6</b></span><button class="line-btn" data-act="challenge2Reset">進行状況をリセット</button></div>`;

@@ -127,7 +127,7 @@ function sourceOnDebuff(target) {
 function sourceGiveCombustion(target, dmg = 15) {
     if (!target || target.hp <= 0 || target.combustion) return false;
     if (((game.currentSkillSpecial || []).includes('やみ') && traitNameOf(target) === 'もんばん') || ((game.currentSkillSpecial || []).includes('水') && traitNameOf(target) === '地に足うまってる')) return false;
-    target.combustion = 1; target.combustionDamage = dmg; log(`${target.name}：燃焼を付与（次の行動直前に確定${dmg}）`); sourceOnDebuff(target); return true;
+    target.combustion = 1; target.combustionDamage = dmg; log(`${target.name}：燃焼を付与（次の行動直前に確定${dmg}）`); notifyDebuff(target); return true;
 }
 function sourceOnCombustion(target) {
     const side = 1 - ownerOf(target);
@@ -225,7 +225,7 @@ async function restoredSkillEffect(h, i, t) {
         case 1018: await hit(60); break;
         case 1019: await hit(50); if (t.hp > 0) t.banSkills = 1; break;
         case 1020: await hit(60, sourceDebilitated(t) ? 15 : 0); break;
-        case 1021: { await hit(50); if (t.hp > 0 && roll(.4)) ailment(t, 'confusion'); if (t.hp > 0 && roll(.4)) ailment(t, 'poison'); break; }
+        case 1021: { await hit(50); withDebuffEvent(() => { if (t.hp > 0 && roll(.4)) ailment(t, 'confusion'); if (t.hp > 0 && roll(.4)) ailment(t, 'poison'); }); break; }
         case 1022: ailment(t, 'sleep'); break;
         case 1023: { const ailments = [t.burn > 0, t.poison > 0, t.sleep > 0, t.confusion > 0, t.charm > 0, statDebuff(t)].filter(Boolean).length; await hit(80, 0, t, { trueOnly: ailments >= 2 }); break; }
         case 1024: await hit(60); if (t.hp > 0 && !t.combustion) sourceGiveCombustion(t); break;
@@ -274,8 +274,7 @@ function enemy1100GiveBurn(target) {
     if(!target||target.hp<=0||target.combustion)return false;
     target.combustion=1; target.combustionDamage=15;
     log(target.name+'に燃焼を付与（行動直前に確定15ダメージ）');
-    if(typeof sourceOnDebuff==='function')sourceOnDebuff(target);
-    if(typeof enemy1100OnDebuff==='function')enemy1100OnDebuff(target);
+    notifyDebuff(target);
     return true;
 }
 function enemy1100StartMatch() {
@@ -305,7 +304,7 @@ function enemy1100TurnStart() {
     for(let side=0;side<2;side++){
         const foes=field(1-side),player=game.players[side];
         if(enemy1100Alive(side,1119)&&foes.length){
-            for(const x of shuffled(foes).slice(0,2)){buff(x,'attack',-10,0);buff(x,'defense',-10,0);}
+            withDebuffEvent(()=>{for(const x of shuffled(foes).slice(0,2)){buff(x,'attack',-10,0);buff(x,'defense',-10,0);}});
         }
         if(enemy1100Alive(side,1125)){
             const pool=foes.filter(x=>!x.combustion);
@@ -352,7 +351,10 @@ function enemy1100StatBonus(h,s) {
     }
     return n;
 }
-function enemy1100RawAttackBonus(actor) { return Number(actor?.attackDamageBonus||0); }
+// マリナ累積ボーナス（attackDamageBonus）は engine.js damage() でぼうぎょ減算後の
+// ダメージへ1回だけ加算する（1119/1219アデル等の「攻撃ダメージ+」系と同じ扱い）。
+// ここで威力側にも足すと二重加算になるため、威力側ボーナスとしては返さない。
+function enemy1100RawAttackBonus(actor) { return 0; }
 function enemy1100AttackBonus(actor,target) {
     if(!actor||!target)return 0;
     const side=ownerOf(actor);
@@ -412,7 +414,7 @@ async function enemy1100AfterNormal(actor,target) {
 }
 function enemy1100AfterAttack(actor,target,amount,options) {
     const side=ownerOf(actor),id=baseCardId(actor);
-    if(enemy1100Has(side,1118)&&target&&target.hp>0){buff(target,'attack',-10,0);buff(target,'defense',-10,0);}
+    if(enemy1100Has(side,1118)&&target&&target.hp>0)withDebuffEvent(()=>{buff(target,'attack',-10,0);buff(target,'defense',-10,0);});
     if(id===1127&&target&&target.hp>0&&target.combustion)enemy1100True(actor,target,15,'イグナ「連鎖爆炎」');
     if(enemy1100Has(side,1131)&&game.players[side].attacks>=2&&target&&target.hp>0)enemy1100True(actor,target,20,'ギャビー「グリルファング」');
     if(enemy1100Has(side,1133)&&game.players[side].attacks>=2){
@@ -517,10 +519,9 @@ async function enemy1100SkillEffect(h,i,t) {
     case 1120: await hit(t,80);if(t.hp>0&&weakenedTarget(t))fixed(t,40,'チェインキャノン追加');break;
     case 1121:
         await hit(t,stat(h,'attack'));
-        if(t.hp>0&&roll(.5))ailment(t,'confusion');
-        if(t.hp>0&&roll(.5))ailment(t,'poison');
+        withDebuffEvent(()=>{if(t.hp>0&&roll(.5))ailment(t,'confusion');if(t.hp>0&&roll(.5))ailment(t,'poison');});
         break;
-    case 1122: if(roll(.5))ailment(t,'sleep');else ailment(t,'charm',h.uid);buff(t,'defense',-10,1);break;
+    case 1122: withDebuffEvent(()=>{if(roll(.5))ailment(t,'sleep');else ailment(t,'charm',h.uid);buff(t,'defense',-10,1);});break;
     case 1123: await hit(t,100,0,{ignoreDefense:!!t&&enemy1100Debilitated(t)});break;
     case 1124: await hit(t,90);if(t.hp>0){if(!t.combustion)enemy1100GiveBurn(t);else fixed(t,10,'バタフライエフェクト追加');}break;
     case 1125:{const wasBurning=!!t.combustion;await hit(t,80);if(wasBurning){t.combustion=0;t.combustionDamage=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)enemy1100GiveBurn(pool[rand(pool.length)]);}break;}

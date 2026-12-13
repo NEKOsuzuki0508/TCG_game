@@ -23,7 +23,7 @@ function c2GiveBurn(target,damage=15){
   if(!target||target.hp<=0||target.combustion)return false;
   target.combustion=1;target.combustionDamage=damage;
   log(target.name+'に燃焼を付与（行動前に確定'+damage+'ダメージ）');
-  if(typeof challenge2OnDebuff==='function')challenge2OnDebuff(target);
+  notifyDebuff(target);
   return true;
 }
 function c2MagneticPower(source){return source?Math.round(stat(source,'attack')*.5):20;}
@@ -97,7 +97,7 @@ function challenge2TurnStart(){
   for(let side=0;side<2;side++){
     const foes=field(1-side),allies=field(side);
     if(c2Alive(side,1213))for(const x of teamAlive(side))buff(x,'defense',10,0);
-    if(c2Alive(side,1219)&&foes.length)for(const x of shuffled(foes).slice(0,2)){buff(x,'attack',-10,0);buff(x,'defense',-10,0);}
+    if(c2Alive(side,1219)&&foes.length)withDebuffEvent(()=>{for(const x of shuffled(foes).slice(0,2)){buff(x,'attack',-10,0);buff(x,'defense',-10,0);}});
     if(c2Alive(side,1225)){const pool=game.players[1-side].team.filter(x=>x.hp>0&&!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)],25);}
     if(c2Alive(side,1230)&&roll(.5))searchDeck(side,c=>/^[123]MP$/.test(c));
     if(game.players[side].c2OlgaDiscount){game.players[side].c2OlgaDiscount=false;game.players[side].mpMod-=1;log('オルガ「重爆撃陣形」：このターンの技コスト−1MP');}
@@ -153,7 +153,7 @@ function challenge2OnHit(actor,target,amount,options){
   const side=ownerOf(target);
   if(c2Has(side,1207))c2True(null,actor,20,'立華つむぎ「金遁の術」');
   if(target.id===1209)c2True(null,actor,10,'ヴァネッサ「挑発の重盾」');
-  if(c2Has(1-side,1218)){buff(target,'attack',-10,0);buff(target,'defense',-10,0);}
+  if(c2Has(1-side,1218))withDebuffEvent(()=>{buff(target,'attack',-10,0);buff(target,'defense',-10,0);});
   if(actor.id===1227&&target.combustion)c2True(actor,target,15,'イグナ「連鎖爆炎」');
 }
 async function challenge2AfterNormal(actor,target){
@@ -230,8 +230,8 @@ async function challenge2SkillEffect(h,i,t){
     case 1218:await hit(t,90);break;
     case 1219:await hit(t,stat(h,'attack'));if(t.hp>0)t.banSkills=1;break;
     case 1220:await hit(t,80);if(t.hp>0&&c2Debilitated(t))fixed(t,40,'チェインキャノン追加');break;
-    case 1221:await hit(t,stat(h,'attack'));if(t.hp>0){if(roll(.5))ailment(t,'confusion');if(roll(.5))ailment(t,'poison');}break;
-    case 1222:{const _k=roll(.5)?'sleep':'charm';ailment(t,_k,_k==='charm'?h.uid:null);buff(t,'defense',-15,1);break;}
+    case 1221:await hit(t,stat(h,'attack'));if(t.hp>0)withDebuffEvent(()=>{if(roll(.5))ailment(t,'confusion');if(roll(.5))ailment(t,'poison');});break;
+    case 1222:{const _k=roll(.5)?'sleep':'charm';withDebuffEvent(()=>{ailment(t,_k,_k==='charm'?h.uid:null);buff(t,'defense',-15,1);});break;}
     case 1223:await hit(t,100,0,{trueOnly:!!t&&c2Debilitated(t),fixedDamage:!!t&&c2Debilitated(t)});break;
     case 1224:await hit(t,90);if(t.hp>0){if(!t.combustion)c2GiveBurn(t,25);else fixed(t,10,'バタフライエフェクト追加');}break;
     case 1225:{const was=!!t.combustion;await hit(t,80);if(was){t.combustion=0;t.combustionDamage=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)],25);}break;}

@@ -41,11 +41,13 @@ let config = { mode: 'ai', aiDifficulty: 'easy', ruleMode: 'official', picks: [F
 let game = null; let selected = null; let waiting = false; let lastOutcome = ''; let sacrificeResolver = null;
 const LSKEY = 'tcg_vivid_state_v2';
 const CHALLENGE1_PROGRESS_KEY = 'tcg_challenge1_progress_v1';
-// Lv.1ステージ順（2026-12-12変更）: 燃焼→連撃→反撃→状態異常→拡散→磁気。
+// Lv.1ステージ順（2026-12-13変更）: 燃焼→反撃→状態異常→拡散→連撃→磁気
+// （マリナ/ヴェイン修正・連撃修正後の測定勝率の易しい順）。
 // 進行状況はステージ番号で保存されるため、旧順序の記録は編成キー経由で新番号へ移行する。
-const CHALLENGE1_ORDER = ['burn', 'combo', 'counter', 'status', 'spread', 'mag'];
+const CHALLENGE1_ORDER = ['burn', 'counter', 'status', 'spread', 'combo', 'mag'];
 const CHALLENGE1_ORDER_V1 = ['counter', 'spread', 'burn', 'status', 'mag', 'combo'];
-const CHALLENGE1_ORDER_VERSION = 2;
+const CHALLENGE1_ORDER_V2 = ['burn', 'combo', 'counter', 'status', 'spread', 'mag'];
+const CHALLENGE1_ORDER_VERSION = 3;
 let challengeRunStage = null;
 let challengeRunLevel = 'challenge1';
 const CHALLENGE2_PROGRESS_KEY = 'tcg_challenge2_progress_v1';
@@ -56,7 +58,7 @@ const CHALLENGE2_ORDER = ['counter','burn','status','combo','spread','mag'];
 const CHALLENGE2_ORDER_V1 = ['counter','spread','burn','status','mag','combo'];
 const CHALLENGE2_ORDER_VERSION = 2;
 // Lv.2敵HP補正（編成キー別）。開幕処理後に敵チームのみ hp/maxHp/turnStartHp へ乗算する。
-const CHALLENGE2_ENEMY_HP_MULTIPLIER = { counter: 2.5, spread: 1.375, burn: 8, status: 2.75, mag: 1, combo: 1.625 };
+const CHALLENGE2_ENEMY_HP_MULTIPLIER = { counter: 2.5, spread: 1.5, burn: 8, status: 3.125, mag: 1, combo: 1.375 };
 function getChallenge2Progress(){try{return cleanChallenge2Progress(JSON.parse(localStorage.getItem(CHALLENGE2_PROGRESS_KEY)||'null'))}catch(_){return {completed:[],orderVersion:CHALLENGE2_ORDER_VERSION}}}
 let challenge2CloudRevision=null,challenge2CloudReady=false,challenge2CloudQueue=Promise.resolve();
 function cleanChallenge2Progress(p){let a=Array.isArray(p?.completed)?p.completed.filter(n=>Number.isInteger(n)&&n>=0&&n<6):[];if(p?.orderVersion!==CHALLENGE2_ORDER_VERSION){a=a.map(i=>CHALLENGE2_ORDER.indexOf(CHALLENGE2_ORDER_V1[i])).filter(i=>i>=0)}return {completed:[...new Set(a)].sort((a,b)=>a-b),orderVersion:CHALLENGE2_ORDER_VERSION}}
@@ -96,10 +98,12 @@ function cleanChallenge1Progress(progress) {
   let completed = Array.isArray(progress?.completed)
     ? progress.completed.filter(x => Number.isInteger(x) && x >= 0 && x < CHALLENGE1_ORDER.length)
     : [];
-  // orderVersion が無い記録は旧ステージ順（反撃→拡散→燃焼→状態異常→磁気→連撃）の
-  // 番号なので、突破済み編成が同じになるよう新順序の番号へ変換する。
+  // orderVersion が無い/1の記録は旧ステージ順（反撃→拡散→燃焼→状態異常→磁気→連撃）、
+  // 2の記録は前ステージ順（燃焼→連撃→反撃→状態異常→拡散→磁気）の番号なので、
+  // 突破済み編成が同じになるよう新順序の番号へ変換する。
   if (progress?.orderVersion !== CHALLENGE1_ORDER_VERSION) {
-    completed = completed.map(i => CHALLENGE1_ORDER.indexOf(CHALLENGE1_ORDER_V1[i])).filter(i => i >= 0);
+    const fromOrder = progress?.orderVersion === 2 ? CHALLENGE1_ORDER_V2 : CHALLENGE1_ORDER_V1;
+    completed = completed.map(i => CHALLENGE1_ORDER.indexOf(fromOrder[i])).filter(i => i >= 0);
   }
   return { completed: [...new Set(completed)].sort((a,b)=>a-b), updatedAt: Number(progress?.updatedAt || Date.now()), orderVersion: CHALLENGE1_ORDER_VERSION };
 }
@@ -291,7 +295,15 @@ function makePlayer(side) {
 function draw(side, n = 1) { let p = game.players[side]; for (let i = 0; i < n; i++) { if (!p.deck.length) { if (!p.discard.length) break; p.deck = shuffled(p.discard); p.discard = []; log(`${side ? '赤' : '青'}：捨て札を山札へシャッフル`) } p.hand.push(p.deck.pop()) } }
 function supportAvailable(side, name) { const entrants = field(side).filter(h => h.enteredTurn === game.turn); if (['流れる魔力', '止められた魔力', 'まほうの甲冑', 'にがいお茶', 'つちのかたまり', 'かみなりのたね'].includes(name)) return entrants.length > 0; if (name === 'ヒメアオホノカ') return field(side).some(h => h.enteredTurn > 0 && game.turn - h.enteredTurn < 5); return true }
 function searchDeck(side, fn) { let deck = game.players[side].deck, idx = deck.findIndex(fn); if (idx < 0) return false; let card = deck.splice(idx, 1)[0]; game.players[side].hand.push(card); game.players[side].deck = shuffled(deck); log(`${side ? '赤' : '青'}：山札から${card}を獲得`); return true }
-function buff(h, stat, amount, next = 1) { h.buffs.push({ stat, amount, until: game.turn + next }); if (amount < 0 && typeof sourceOnDebuff === 'function') sourceOnDebuff(h); if(amount<0&&typeof enemy1100OnDebuff==='function')enemy1100OnDebuff(h); if(amount<0&&typeof challenge2OnDebuff==='function')challenge2OnDebuff(h) }
+// ヴェイン「アビサルヴェノム」等の「状態異常・ステータス減少を受けたとき」反応は、
+// 1回の効果適用につき対象1人あたり1回だけ発動する（攻-10と防-10を同時に受ける効果で
+// 2回発動しない）。複数種を同時に付与する効果は withDebuffEvent で包み、対象ごとに
+// まとめて1回だけ通知する。包まない単発付与は従来どおり即時通知する。
+let debuffEventDepth = 0, debuffEventTargets = null;
+function fireDebuffHooks(h) { if (typeof sourceOnDebuff === 'function') sourceOnDebuff(h); if (typeof enemy1100OnDebuff === 'function') enemy1100OnDebuff(h); if (typeof challenge2OnDebuff === 'function') challenge2OnDebuff(h) }
+function notifyDebuff(h) { if (!h) return; if (debuffEventDepth > 0) { debuffEventTargets.set(h.uid, h); return } fireDebuffHooks(h) }
+function withDebuffEvent(fn) { if (debuffEventDepth > 0) return fn(); debuffEventDepth++; debuffEventTargets = new Map(); try { return fn() } finally { debuffEventDepth--; const targets = [...debuffEventTargets.values()]; debuffEventTargets = null; for (const t of targets) fireDebuffHooks(t) } }
+function buff(h, stat, amount, next = 1) { h.buffs.push({ stat, amount, until: game.turn + next }); if (amount < 0) notifyDebuff(h) }
 function stat(h, s) { return withFieldMemo(() => statCompute(h, s)) }
 function statCompute(h, s) {
   if (!h) return 0;
@@ -313,7 +325,7 @@ function enemyAdjacent(t) { return adjacentUnits(t) }
 function heal(h, n) { if (!h || h.hp <= 0) return; let prev = h.hp; h.hp = Math.min(h.maxHp, h.hp + n); if (h.hp > prev) log(`＋ ${h.name} HP ${prev} → ${h.hp}`) }
 function magnet(h, n = 1, skillOrigin = true) { if (!h || h.hp <= 0) return; let count = typeof enemy1100MagnetCount === 'function' ? enemy1100MagnetCount(h,n,skillOrigin) : n; if (typeof hasAlive === 'function' && hasAlive(1 - ownerOf(h), 1002) && roll(.6)) { count++; log('ルネ「蒼雷華」：磁気波動を1枚追加'); } for (let i = 0; i < count; i++) { if (h.marks < 3) { h.marks++; log(`⚡ ${h.name}に磁気波動（${h.marks}/3）`); if(typeof enemy1100MagnetApplied==='function')enemy1100MagnetApplied(h) } else { const side = 1 - ownerOf(h), bonus = ((typeof hasField === 'function' && hasField(side, 1001)) ? 5 : 0) + ((typeof hasField === 'function' && hasField(side, 1010)) ? 5 : 0); if(typeof enemy1100TeamHas==='function'&&enemy1100TeamHas(side)&&typeof enemy1100True==='function')enemy1100True(null,h,15,'磁気波動の超過');else directDamage(null,h,15+bonus,'磁気波動の超過',false); if(typeof enemy1100MagnetOverflow==='function')enemy1100MagnetOverflow(h) } } }
 function burst(h, n, initiator = null, neighbors = null) { if (!h || h.hp <= 0) return; let amt = Math.min(h.marks, n || h.marks); h.marks -= amt; if (amt) { const adjacent = (neighbors || enemyAdjacent(h).slice()); const side = 1 - ownerOf(h); const level1 = typeof enemy1100TeamHas==='function'&&enemy1100TeamHas(side); const perMark = level1 ? 20 + (typeof enemy1100Has==='function'&&enemy1100Has(side,1101)?10:0) + (typeof enemy1100Alive==='function'&&enemy1100Alive(side,1110)?10:0) : 10 + ((typeof hasField==='function'&&hasField(side,1001))?5:0) + ((typeof hasField==='function'&&hasField(side,1010))?5:0); const adelFlat = level1 && typeof enemy1100Alive==='function' && enemy1100Alive(side,1119) && typeof enemy1100Debilitated==='function' && enemy1100Debilitated(h) ? 10 : 0; log(`⚡ ${h.name}の磁気波動${amt}枚が炸裂`); directDamage(null,h,perMark*amt+adelFlat,'磁気波動の炸裂',false); if(typeof enemy1100MagnetBurst==='function')enemy1100MagnetBurst(h,amt,initiator,adjacent); if (typeof sourceOnMagnet === 'function') sourceOnMagnet(h, 'burst', initiator, adjacent) } }
-function ailment(h, kind, sourceUid = null) { if (!h || h.hp <= 0) return; if (kind === 'burn' || kind === 'poison') { h[kind]++; log(`状態異常：${h.name}に${kind === 'burn' ? 'やけど' : 'どく'} ${h[kind]}`) } else if (kind === 'charm') { const sources = h.charmSources || (h.charmSources = []); if (sourceUid && sources.includes(sourceUid)) { log(`状態異常：${h.name}はすでに同じキャラクターからみりょうを受けている（重ね掛け不可）`) } else { if (sourceUid) sources.push(sourceUid); h.charm = 1; log(`状態異常：${h.name}にみりょう`) } } else if (kind === 'confusion') { h.confusion = 3; h.confusionStacks = Math.min(2, (h.confusionStacks || 0) + 1); log(`状態異常：${h.name}にこんらん ${h.confusionStacks}重ね（3ターン）`) } else { h[kind] = Math.max(h[kind], 2); log(`状態異常：${h.name}にねむり`) } if (typeof sourceOnDebuff === 'function') sourceOnDebuff(h); if(typeof enemy1100OnDebuff==='function')enemy1100OnDebuff(h); if(typeof challenge2OnDebuff==='function')challenge2OnDebuff(h) }
+function ailment(h, kind, sourceUid = null) { if (!h || h.hp <= 0) return; if (kind === 'burn' || kind === 'poison') { h[kind]++; log(`状態異常：${h.name}に${kind === 'burn' ? 'やけど' : 'どく'} ${h[kind]}`) } else if (kind === 'charm') { const sources = h.charmSources || (h.charmSources = []); if (sourceUid && sources.includes(sourceUid)) { log(`状態異常：${h.name}はすでに同じキャラクターからみりょうを受けている（重ね掛け不可）`) } else { if (sourceUid) sources.push(sourceUid); h.charm = 1; log(`状態異常：${h.name}にみりょう`) } } else if (kind === 'confusion') { h.confusion = 3; h.confusionStacks = Math.min(2, (h.confusionStacks || 0) + 1); log(`状態異常：${h.name}にこんらん ${h.confusionStacks}重ね（3ターン）`) } else { h[kind] = Math.max(h[kind], 2); log(`状態異常：${h.name}にねむり`) } notifyDebuff(h) }
 function cure(h) { for (let k of ['sleep', 'burn', 'poison', 'confusion', 'charm']) if (h[k] > 0) { if (k === 'confusion') { h.confusionStacks = Math.max(0, (h.confusionStacks || 1) - 1); if (!h.confusionStacks) h.confusion = 0 } else if (k === 'sleep') h[k] = 0; else h[k] -= 1; if (k === 'charm' && h.charm <= 0) h.charmSources = []; log(`治療：${h.name}の状態異常を1つ解除`); return true } return false }
 function nextShield(h, n) { h.nextIn.push(n) }
 function extraAttack(h, n) { h.nextOut.push(n) }
@@ -985,8 +997,8 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
   const halfHeal = /HPを最大値の半分まで回復|HPを最大HPの半分まで回復/.test(d); const healMatch = d.match(/HP\s*[+＋]\s*(\d+)|HPを\s*(\d+)\s*回復|HPを(\d+)回復/); if (halfHeal && targets.length) { for (const x of targets) { const before = x.hp; x.hp = Math.max(x.hp, Math.ceil(x.maxHp / 2)); if (x.hp > before) log(`回復：${x.name} HP ${before}→${x.hp}`) } applied = true } else if (healMatch && targets.length) { const amount = Number(healMatch[1] || healMatch[2] || healMatch[3]); if (sk.name === 'きょうじん' && targets.some(x => ownerOf(x) === side)) heal(h, amount); else for (const x of targets) heal(x, amount); applied = true }
   const maxHpMatch = d.match(/最大HP\s*[+＋]\s*(\d+)/); if (maxHpMatch && targets.length) { for (const x of targets) { x.maxHp += Number(maxHpMatch[1]); log(`${x.name}の最大HP＋${maxHpMatch[1]}`) } applied = true }
   const drawMatch = d.match(/山札から\s*(?:MPカードを\s*)?(\d+)\s*枚|カードを\s*(\d+)\s*枚引く/); if (drawMatch) { const count = Number(drawMatch[1] || drawMatch[2] || 1); if (/MPカード/.test(d)) { for (let n = 0; n < count; n++)searchDeck(side, c => /^[123]MP$/.test(c)) } else draw(side, count); applied = true }
-  const statRe = /(こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*([+＋−-])\s*(\d+)/g; let sm; while ((sm = statRe.exec(d))) { const statName = /こうげき|攻撃/.test(sm[1]) ? 'attack' : /ぼうぎょ|防御/.test(sm[1]) ? 'defense' : 'speed', amount = Number(sm[3]) * (/[−-]/.test(sm[2]) ? -1 : 1); const statTargets = /味方全員|味方全て|味方キャラクター全員|味方のキャラクター全員|フィールドに出ている味方キャラクター全員|すべての仲間|全ての仲間/.test(d) ? field(side) : /敵全体|敵全員|敵のキャラクター全員|フィールド上の敵全員|すべての敵|全ての敵/.test(d) ? field(1 - side) : targets.length ? targets : [h]; for (const x of statTargets) buff(x, statName, amount, /このターンのみ|このターンの間/.test(d) ? 0 : /次のターン終了時まで|次のターンまで/.test(d) ? 1 : 0); log(`${sk.name}：${statTargets.map(x => x.name).join('、')}の${statName}${amount > 0 ? '+' : ''}${amount}`); applied = true }
-  const statusMap = [['やけど', 'burn'], ['どく', 'poison'], ['ねむり', 'sleep'], ['こんらん', 'confusion'], ['みりょう', 'charm']]; for (const [label, key] of statusMap) { if (new RegExp(label + '】?」?(?:状態|を付与|にする|にさせる|を重ね掛け|を2つ)').test(d) && targets.length) { const times = key === 'confusion' && /こんらん】?を\s*2\s*つ|こんらん】?を\s*2\s*回/.test(d) ? 2 : 1; for (const x of targets) for (let n = 0; n < times; n++) ailment(x, key, key === 'charm' ? h.uid : null); applied = true } }
+  const statRe = /(こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*([+＋−-])\s*(\d+)/g; let sm; const applyStatMatches = () => { while ((sm = statRe.exec(d))) { const statName = /こうげき|攻撃/.test(sm[1]) ? 'attack' : /ぼうぎょ|防御/.test(sm[1]) ? 'defense' : 'speed', amount = Number(sm[3]) * (/[−-]/.test(sm[2]) ? -1 : 1); const statTargets = /味方全員|味方全て|味方キャラクター全員|味方のキャラクター全員|フィールドに出ている味方キャラクター全員|すべての仲間|全ての仲間/.test(d) ? field(side) : /敵全体|敵全員|敵のキャラクター全員|フィールド上の敵全員|すべての敵|全ての敵/.test(d) ? field(1 - side) : targets.length ? targets : [h]; for (const x of statTargets) buff(x, statName, amount, /このターンのみ|このターンの間/.test(d) ? 0 : /次のターン終了時まで|次のターンまで/.test(d) ? 1 : 0); log(`${sk.name}：${statTargets.map(x => x.name).join('、')}の${statName}${amount > 0 ? '+' : ''}${amount}`); applied = true } }; withDebuffEvent(applyStatMatches);
+  const statusMap = [['やけど', 'burn'], ['どく', 'poison'], ['ねむり', 'sleep'], ['こんらん', 'confusion'], ['みりょう', 'charm']]; for (const [label, key] of statusMap) { if (new RegExp(label + '】?」?(?:状態|を付与|にする|にさせる|を重ね掛け|を2つ)').test(d) && targets.length) { const times = key === 'confusion' && /こんらん】?を\s*2\s*つ|こんらん】?を\s*2\s*回/.test(d) ? 2 : 1; withDebuffEvent(() => { for (const x of targets) for (let n = 0; n < times; n++) ailment(x, key, key === 'charm' ? h.uid : null) }); applied = true } }
   if (/状態異常を\d*つ?解除|状態異常を治療/.test(d) && targets.length) { for (const x of targets) cure(x); applied = true }
   if (/攻撃できなく/.test(d) && targets.length) { for (const x of targets) { x.banAttackTurn = Math.max(x.banAttackTurn || -1, game.turn + (/次のターン/.test(d) ? 1 : 0)); log(`${x.name}は${x.banAttackTurn > game.turn ? '次のターン' : 'このターン'}攻撃できない`) } applied = true }
   if (/行動できなく|行動不能/.test(d) && ! /攻撃できなく/.test(d) && targets.length) { for (const x of targets) { x.skipNextAction = Math.max(x.skipNextAction || 0, 1); log(`${x.name}は次の行動を行えない`) } applied = true }
