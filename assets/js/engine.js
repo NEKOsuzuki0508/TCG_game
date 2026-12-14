@@ -57,6 +57,8 @@ const CHALLENGE2_PROGRESS_KEY = 'tcg_challenge2_progress_v1';
 const CHALLENGE2_ORDER = ['counter','burn','status','combo','spread','mag'];
 const CHALLENGE2_ORDER_V1 = ['counter','spread','burn','status','mag','combo'];
 const CHALLENGE2_ORDER_VERSION = 2;
+// 編成キャッチフレーズ（2026-12-11承認文言。チャレンジ/無限塔のステージカードと戦闘開始ログで共通使用）
+const FORMATION_CATCHPHRASES = { mag: '相手を爆殺！磁気編成！', counter: '殴れば殴るほど痛い目を見る！反撃編成！', spread: '隣にいるだけで死ぬ！拡散編成！', burn: 'じわじわ焼き尽くす！燃焼編成！', status: '弱らせてから仕留める！状態異常編成！', combo: '止まらない連続攻撃！連撃編成！' };
 // Lv.2敵HP補正（編成キー別）。開幕処理後に敵チームのみ hp/maxHp/turnStartHp へ乗算する。
 const CHALLENGE2_ENEMY_HP_MULTIPLIER = { counter: 1.045, spread: 1.25, burn: 2.6875, status: 1.6875, mag: 0.28, combo: 0.8 }; // 2026-12-14 攻撃不可修正後の再較正（反撃・燃焼のみ変更）
 function getChallenge2Progress(){try{return cleanChallenge2Progress(JSON.parse(localStorage.getItem(CHALLENGE2_PROGRESS_KEY)||'null'))}catch(_){return {completed:[],orderVersion:CHALLENGE2_ORDER_VERSION}}}
@@ -477,6 +479,7 @@ function startMatch() {
   // Lv.2敵HP補正: 開幕処理（HP+50%等）の後に敵チームのみへ倍率を掛ける。
   if (game.challenge?.id === 'challenge2') { const mult = CHALLENGE2_ENEMY_HP_MULTIPLIER[game.challenge.formation] || 1; if (mult !== 1) { for (const h of game.players[1].team) { h.hp = Math.round(h.hp * mult); h.maxHp = Math.round(h.maxHp * mult); h.turnStartHp = Math.round(h.turnStartHp * mult) } log(`チャレンジLv.2補正：敵のHPが×${mult}になっています`); } }
   if (game.challenge?.id === 'tower' && typeof towerApplyBattleScaling === 'function') towerApplyBattleScaling();
+  if (game.challenge && FORMATION_CATCHPHRASES[game.challenge.formation]) log(FORMATION_CATCHPHRASES[game.challenge.formation]);
   beginRound(); config.view = 'battle'; render()
 }
 function beginRound() { if (checkVictory()) return; game.turn++; game.phase = 'select'; game.planned = [null, null]; game.currentSelectSide = 0; game.current = null; selected = null; dropRoundFlags(); for (let p of game.players) for (let h of p.team) { h.turnStartHp = h.hp; h.damageTakenThisTurn = 0; h.acted = false } const drawCount = game.ruleMode === 'casual' ? 1 : 2; for (let side = 0; side < 2; side++)draw(side, drawCount); if (typeof sourceTurnStart === 'function') sourceTurnStart(); officialTraitTurnStart(); if (game.phase === 'ended') return; log(`━━ ターン${game.turn} 開始：各プレイヤー${drawCount}枚ドロー`); persist() }

@@ -3269,3 +3269,26 @@ a {
 .tower-ace-controls .small-outline.active{border-color:rgba(240,200,90,.8);color:#f0c85a}
 .tower-choice-panel{border-color:rgba(240,200,90,.55)}
 .tower-choice-options{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 14px}
+
+/* 編成キャッチフレーズ＋UI改善（2026-12-15） */
+.formation-catchphrase{margin:0 0 4px;color:var(--gold);font-weight:700;font-size:14px;line-height:1.5}
+.challenge-stage-info p.formation-catchphrase{color:var(--gold)}
+/* フォーカス表示を入力欄・選択欄・リンクにも拡張（better-accessibility） */
+input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:3px solid #f7df8e;outline-offset:2px}
+/* モーション低減設定を尊重（better-motion / better-accessibility） */
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+@media(max-width:700px){
+  /* ナビ: タップ領域44px＋横スクロール可能であることの視覚的手がかり（右端フェード） */
+  .head-inner nav{overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
+  .head-inner nav::-webkit-scrollbar{display:none}
+  .head-inner nav button{min-height:44px;padding:10px 9px;font-size:12px;white-space:nowrap}
+  .brand{min-height:44px}
+  /* iOSの入力時自動ズーム回避（better-typography: 入力16px） */
+  input,select{font-size:16px}
+  /* 主要ボタンのタップ領域（better-layout/accessibility） */
+  .small-outline,.line-btn,.primary-btn{min-height:42px}
+  .deck-qty button{width:42px;height:42px}
+  .deck-qty input{height:42px;font-size:16px}
+  .tower-stage-tabs button{min-height:42px}
+  .mode-tabs button{min-height:52px}
+}
