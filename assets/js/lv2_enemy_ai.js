@@ -297,8 +297,8 @@
     const consider = (score, fn) => { if (!best || score > best.score) best = { score, fn }; };
     const killBonus = (t, dmg) => (dmg >= t.hp ? 70 : 0);
 
-    // 通常攻撃（燃焼バフ下では技より強いことが多い）
-    for (const t of foes) {
+    // 通常攻撃（燃焼バフ下では技より強いことが多い）。攻撃不可中は候補から外し、非攻撃技を優先する。
+    for (const t of (h.banAttackTurn === game.turn ? [] : foes)) {
       const dmg = hitDmg(atk, t, false);
       let sc = dmg * W(t) + killBonus(t, dmg);
       if (h.id === 1227 && t.combustion && dmg > 0) sc += 15; // イグナ追撃
@@ -360,7 +360,7 @@
       }
     });
 
-    if (best) await best.fn(); else endAction(h);
+    if (best) await best.fn(); else { log(h.name + 'は行動をパス（燃焼AI）'); endAction(h); }
   }
 
   const registry = globalThis.__lv2EnemyAI || (globalThis.__lv2EnemyAI = {});
@@ -518,12 +518,11 @@
     let best = null;
     const consider = (score, fn) => { if (!best || score > best.score) best = { score, fn }; };
     for (const t0 of foes) {
-      // 通常攻撃
-      {
+      // 通常攻撃（攻撃不可中は候補から外し、非攻撃技だけを検討する）
+      if (h.banAttackTurn !== game.turn) {
         const e = statusEstHit(h, t0, stat(h, 'attack'));
         let sc = statusTargetScore(e.t, e.dmg);
         if (e.blocked) sc = e.armor ? -30 : 14 + statusCoreValue(e.t) * 0.2; // 結界は安く割る
-        if (h.banAttackTurn === game.turn) sc -= 500; // 攻撃封じ中は非攻撃技を優先
         consider(sc, () => actNormal(h, t0));
       }
       if (!payable) continue;
@@ -592,7 +591,7 @@
         }
       }
     }
-    if (best) await best.fn(); else await actNormal(h, foes[0]);
+    if (best) await best.fn(); else { log(h.name + 'は行動をパス（状態異常AI）'); endAction(h); }
   }
 
   const registry = globalThis.__lv2EnemyAI || (globalThis.__lv2EnemyAI = {});
@@ -790,7 +789,7 @@
     const side = game.current.side, opp = 1 - side;
     const h = game.players[side].team.find(x => x.uid === game.current.uid);
     if (!h || h.hp === 0) return nextActor();
-    if (h.banAttackTurn === game.turn) { endAction(h); return; }
+    if (h.banAttackTurn === game.turn) { log(h.name + 'は攻撃不可のため行動をスキップ（連撃AI）'); endAction(h); return; }
     const foes = field(opp);
     if (!foes.length) { endAction(h); return; }
     const taunts = activeTaunts(side).filter(x => x.hp > 0);
@@ -1011,13 +1010,13 @@
     if (!foes.length) return false;
     let best = null;
     const consider = (score, fn) => { if (!best || score > best.score) best = { score, fn }; };
-    for (const t of foes) consider(evalOption(h, null, t, foes), () => actNormal(h, t));
+    if (h.banAttackTurn !== game.turn) for (const t of foes) consider(evalOption(h, null, t, foes), () => actNormal(h, t));
     battleSkills(h).forEach((s, i) => {
       if (!getPayment(SIDE, s) || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) return;
       if (h.banAttackTurn === game.turn && isAttackSkill(s)) return;
       for (const t of foes) consider(evalOption(h, s, t, foes), () => actSkill(h, i, t));
     });
-    if (!best) return false;
+    if (!best) { log(h.name + 'は行動をパス（拡散AI）'); endAction(h); return true; }
     await best.fn();
     return true;
   }
@@ -1219,7 +1218,7 @@
     const canSkill = skill && getPayment(1, skill) && !skillExhausted(h, skill, 0)
       && !(h.banAttackTurn === game.turn && isAttackSkill(skill)) && !h.banSkills;
     const cands = [];
-    for (const t of foes) cands.push({ kind: 'normal', target: t, score: evalNormal(h, t) });
+    if (h.banAttackTurn !== game.turn) for (const t of foes) cands.push({ kind: 'normal', target: t, score: evalNormal(h, t) });
     if (canSkill) {
       for (const t of foes) {
         cands.push({ kind: 'skill', target: t, score: evalSkill(h, t) - skill.cost * MP_VALUE });
@@ -1299,15 +1298,19 @@
   };
   takeAiAction = async function () {
     const routine = lv2Routine();
-    if (routine && typeof routine.action === 'function' && game.current && game.current.side === 1) {
+    const actorUid = game.current && game.current.side === 1 ? game.current.uid : null;
+    const actor = actorUid ? game.players[1].team.find(x => x.uid === actorUid) : null;
+    if (routine && typeof routine.action === 'function' && actorUid) {
       try {
         const done = await routine.action();
-        if (done !== false) return;
+        if (done !== false) { if (typeof ensureAiActionFinished === 'function') ensureAiActionFinished(actor); return; }
       } catch (error) {
         console.warn('Lv.2 enemy AI action failed; using generic AI', error);
-        if (waiting) return;
+        if (game.manualPending) return;
+        waiting = false; // 例外で残った処理中フラグを解除して汎用AI／行動終了へ進める
       }
     }
-    return genericTakeAiAction();
+    await genericTakeAiAction();
+    if (typeof ensureAiActionFinished === 'function') ensureAiActionFinished(actor);
   };
 })();

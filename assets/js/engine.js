@@ -692,6 +692,25 @@ function resolveBeginTurn() {
   if (processDeathQueue()) return; if (checkVictory()) return; log(`両軍の配置が確定。素早さ順に行動`); nextActor()
 }
 function availableActors() { return [0, 1].flatMap(s => field(s).filter(h => !h.acted).map(h => ({ side: s, unit: h }))) }
+// そのキャラクターに実行可能な行動（通常攻撃／持ち技／手動発動とくせい）があるか。
+// 攻撃不可（banAttackTurn）は通常攻撃と攻撃技だけを封じ、非攻撃技は使える。
+function hasLegalAction(h, side) {
+  if (!h || h.hp <= 0) return false;
+  const foes = field(1 - side), allies = field(side);
+  if (h.banAttackTurn !== game.turn && foes.length) return true;
+  const skillUsable = battleSkills(h).some((sk, i) => {
+    if (h.banSkills || skillExhausted(h, sk, i) || !getPayment(side, sk)) return false;
+    if (h.banAttackTurn === game.turn && isAttackSkill(sk)) return false;
+    if (h.banFireUntilAction && (sk.special || []).includes('ほのお')) return false;
+    if (h.sleep && traitNameOf(h) === 'そろそろ起きなきゃ' && isAttackSkill(sk) && sk.name !== 'めざまし止めなきゃ') return false;
+    const type = skillTargetType(h, sk, i);
+    return type === 'none' || type === 'self' || (type === 'ally' && allies.length > 0) || (type === 'enemy' && foes.length > 0) || (type === 'any' && foes.length + allies.length > 0);
+  });
+  if (skillUsable) return true;
+  // 手動発動とくせいは人間プレイヤーだけが使える（AIは発動しない）
+  const human = !(game.mode === 'ai' && side === 1);
+  return human && selectableTraitAtAction(h) && !traitExhausted(h);
+}
 function nextActor() {
   if (game.phase === 'ended') return; if (checkVictory()) return; let all = availableActors(); if (!all.length) { endRound(); return }
   let chosen; const shift = game.actionOrderShift; if (shift) { const target = all.find(a => a.unit.uid === shift.targetUid), caster = all.find(a => a.unit.uid === shift.casterUid); if (target && caster) { chosen = target; game.actionOrderShift = null; log(`ひかりカード：行動順を変更し、${target.unit.name}を${caster.unit.name}の次の行動直前へ移動`) } else if (game.turn > shift.createdTurn + 4) game.actionOrderShift = null }
@@ -703,6 +722,7 @@ function nextActor() {
   if (h.poison) { const chance = Math.pow(.9, h.poison), success = h.nextActionGuaranteed || roll(chance); log(`${h.name}：どくの行動判定 成功率${Math.round(chance * 100)}%${h.nextActionGuaranteed ? '（風カードで保証）' : ''} → ${success ? '成功' : '失敗'}`); if (!success) { h.acted = true; log(`${h.name}はどくで行動できない`); return nextActor() } }
   officialTraitAtAction(h); if (game.phase === 'ended') return;
   if (h.hp <= 0) { h.acted = true; if (processDeathQueue()) return; return nextActor() }
+  if (!hasLegalAction(h, s)) { h.acted = true; log(`${h.name}は${h.banAttackTurn === game.turn ? '攻撃不可で、使える非攻撃技もない' : '実行可能な行動がない'}ため行動をスキップ`); return nextActor() }
   game.current = { side: s, uid: h.uid }; selected = null;
   if (game.mode === 'ai' && s === 1) { game.actionBanner = { side: s, actorUid: h.uid, actorName: h.name, skillName: '行動を選択中…', description: 'AIが使用する技と対象を判断しています。', status: '思考中', resultLines: [] }; render(); persist(); setTimeout(() => takeAiAction(), AI_ACTION_DELAY_MS) } else { render(); persist() }
 }
@@ -744,7 +764,13 @@ async function endRound() {
   beginRound(); render()
 }
 async function takeAiAction() {
-  if (!game || game.phase !== 'acting' || !game.current || game.current.side !== 1 || waiting) return;
+  if (!game || game.phase !== 'acting' || !game.current || game.current.side !== 1) return;
+  if (waiting || game.manualPending) { // 処理中なら少し待って再試行し、取りこぼしで止まらないようにする
+    game.__aiRetry = (game.__aiRetry || 0) + 1;
+    if (game.__aiRetry <= 40) { setTimeout(() => takeAiAction(), 300); return }
+    game.__aiRetry = 0; if (!game.manualPending) waiting = false;
+  }
+  game.__aiRetry = 0;
   let h = game.players[1].team.find(x => x.uid === game.current.uid); if (!h || h.hp === 0) return nextActor();
   let skills=battleSkills(h),candidates=skills.map((s,i)=>({s,i,p:getPayment(1,s)})).filter(x=>x.p&&!skillExhausted(h,x.s,x.i)&&canAiUseSkill(h,x.s,x.i)&&!(h.banAttackTurn===game.turn&&isAttackSkill(x.s)));
   const diff=aiDifficulty();let chosen,targ,pool,t;
@@ -762,9 +788,18 @@ async function takeAiAction() {
   if (!t && targ !== 'none') { chosen = null; t = field(0)[0] }
   if (!chosen && !t) { log(`${h.name}は対象がいないためパス`); endAction(h); return }
   if (chosen) await actSkill(h, chosen.i, t); else await actNormal(h, t);
+  ensureAiActionFinished(h);
+}
+// AIの選択した行動が実行不能で終わらなかった場合に、必ず行動終了へ進める防御。
+function ensureAiActionFinished(h) {
+  if (!game || game.phase !== 'acting' || !h || h.acted || waiting || game.manualPending) return;
+  if (game.current?.uid !== h.uid) return;
+  log(`${h.name}は選択した行動を実行できなかったため行動をスキップ`);
+  endAction(h);
 }
 async function actNormal(h, target) {
-  if (waiting || !target || h.hp <= 0) return;
+  if (waiting || h.hp <= 0) return;
+  if (!target) { if (game.mode === 'ai' && ownerOf(h) === 1) { log(`${h.name}は通常攻撃の対象がいないため行動をスキップ`); endAction(h) } return }
   h.c2NormalTraitUsed=false;h.c2ExtraNormalActive=false;h.c2EmmaTraitUsed=false;h.c2MiyaMarkTriggered=false;h.c2MiyaExtraMarkTriggered=false; if (h.banAttackTurn === game.turn) { log(`${h.name}は攻撃制限中のため通常攻撃できない`); endAction(h); return } waiting = true; selected = null; let s = ownerOf(h); game.actionBanner = { side: s, actorUid: h.uid, actorName: h.name, skillName: '通常攻撃', description: 'コスト不要。こうげき値と相手のぼうぎょ値をもとにダメージを計算します。', status: '発動中', resultLines: [] }; log(`${s ? '赤' : '青'} ${h.name}：通常攻撃`); game.actionNameCharLog = game.actionNameCharLog || []; game.actionNameCharLog.push({ side: s, length: kanaCount('通常攻撃') }); render(); persist(); await pause(ACTION_REVEAL_DELAY_MS);
   const normalHit = async () => {
     let count = h.combo35 || HERO_MAP[h.id]?.traitEffect === 'triple35' ? 3 : 1, power = count === 3 ? Math.round(stat(h, 'attack') * .35 / 10) * 10 : stat(h, 'attack');
@@ -774,12 +809,16 @@ async function actNormal(h, target) {
   if (game.actionBanner?.actorUid === h.uid) { game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 5).reverse(); render(); persist(); await pause(ACTION_RESULT_DELAY_MS) } waiting = false; endAction(h)
 }
 async function actSkill(h, index, target) {
-  if (waiting || h.hp <= 0) return; let side = ownerOf(h), skill = battleSkill(h, index), payment = getPayment(side, skill); if (!payment) { alert('必要なMP・属性カードが手札にありません。'); return }
-  if (skillExhausted(h, skill, index)) { alert('この技はゲーム中の使用回数上限に達しています。'); return }
+  if (waiting || h.hp <= 0) return; let side = ownerOf(h), skill = battleSkill(h, index), payment = getPayment(side, skill);
+  // 実行不能な技を選んだ場合、人間は選び直せるが、AIは行動終了へ進めて止まらないようにする。
+  const aiControlled = game.mode === 'ai' && side === 1;
+  const rejectSkill = (message, alertText) => { log(message); if (aiControlled) endAction(h); else if (alertText) alert(alertText); };
+  if (!payment) { rejectSkill(`${h.name}は「${skill.name}」のコストを支払えない`, '必要なMP・属性カードが手札にありません。'); return }
+  if (skillExhausted(h, skill, index)) { rejectSkill(`${h.name}の「${skill.name}」は使用回数上限に達している`, 'この技はゲーム中の使用回数上限に達しています。'); return }
   if (h.banSkills) { h.banSkills = 0; log(`${h.name}は技封印により持ち技を使用できない`); endAction(h); return }
   if (h.banFireUntilAction && (skill.special || []).includes('ほのお')) { log(`${h.name}は水カードの効果で、次の行動までほのおカードの技を使えない`); endAction(h); return }
-  if (h.sleep && traitNameOf(h) === 'そろそろ起きなきゃ' && isAttackSkill(skill) && skill.name !== 'めざまし止めなきゃ') { log(`${h.name}はねむり中、「めざまし止めなきゃ」以外の攻撃技を使えない`); return }
-  if (h.banAttackTurn === game.turn && isAttackSkill(skill)) { log(`${h.name}は攻撃制限中のため「${skill.name}」を使えない`); return }
+  if (h.sleep && traitNameOf(h) === 'そろそろ起きなきゃ' && isAttackSkill(skill) && skill.name !== 'めざまし止めなきゃ') { rejectSkill(`${h.name}はねむり中、「めざまし止めなきゃ」以外の攻撃技を使えない`); return }
+  if (h.banAttackTurn === game.turn && isAttackSkill(skill)) { rejectSkill(`${h.name}は攻撃制限中のため「${skill.name}」を使えない`); return }
   waiting = true; selected = null; consume(side, payment); if (skillUseLimit(skill) !== null) { h.usedSkills = h.usedSkills || {}; h.usedSkills[index] = Number(h.usedSkills[index] || 0) + 1 }
   game.actionBanner = { side, actorUid: h.uid, actorName: h.name, skillName: skill.name, description: skill.desc || '効果説明なし', status: '発動中', resultLines: [] }; log(`${side ? '赤' : '青'} ${h.name}：「${skill.name}」を発動（${payment.length}枚消費）`); game.currentSkillSpecial = skill.special || []; game.lastSkillNameBySide = game.lastSkillNameBySide || []; game.lastSpecialUsedBySide = game.lastSpecialUsedBySide || [[], []]; game.actionNameCharLog = game.actionNameCharLog || []; game.actionNameCharLog.push({ side, length: kanaCount(skill.name) }); if ((skill.special || []).includes('やみ')) game.lastDarkSkillUsed = true; render(); persist(); await pause(ACTION_REVEAL_DELAY_MS);
   if (skill.name === 'みがわり') { rememberLastSkillUse(side, skill); h.tauntTurn = game.turn + 1; log(`${h.name}「みがわり」：次のターン中、敵の攻撃はフィールド・ベンチ・墓場を問わずこのキャラクターだけを対象にする`); game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 5).reverse(); waiting = false; endAction(h); return }
@@ -933,7 +972,7 @@ function officialTraitTurnStart() {
   for (let side = 0; side < 2; side++)for (const h of field(side)) if (traitNameOf(h) === 'こどものえがお') for (const x of field(side)) if (x.uid !== h.uid && x.maxHp < h.maxHp) heal(x, 10)
 }
 function officialTraitAtAction(h) { if (!h || h.hp <= 0 || h.variableBanTrait) return; const tn = traitNameOf(h); if (tn === 'ラッキー！') { const pool = field(1 - ownerOf(h)); if (pool.length) { const t = pool[rand(pool.length)]; directDamage(h, t, 10, `とくせい：${h.name}「ラッキー！」`, false) } } }
-function isAttackSkill(skill) { const d = String(skill?.desc || ''); return /\d+\s*ダメージ|HP\s*[-−]\s*\d+|攻撃のダメージ|確定\d+ダメージ/.test(d) || ['damage', 'true_damage'].includes(skill?.effect?.type) }
+function isAttackSkill(skill) { const d = String(skill?.desc || ''); return /\d+\s*ダメージ|\]ダメージ|を敵に与える|HP\s*[-−]\s*\d+|攻撃のダメージ|確定\d+ダメージ/.test(d) || ['damage', 'true_damage'].includes(skill?.effect?.type) }
 function skillTargetType(h, skill, index = 0) {
   const d = String(skill?.desc || ''), name = String(skill?.name || ''); if (name === 'みがわり') return 'self'; if (!skill?.copiedFrom && baseCardId(h) >= 1000 && TARG[baseCardId(h)]?.[index]) return TARG[baseCardId(h)][index];
   if (name === 'なかよくなる') return 'none';
