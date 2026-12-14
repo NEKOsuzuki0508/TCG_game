@@ -3259,3 +3259,13 @@ a {
 .tower-habs-row b{font-size:18px}
 .tower-habs-value{color:var(--muted,#9aa8bc)}
 @media(max-width:620px){.tower-habs-row{grid-template-columns:28px 70px minmax(0,1fr) auto}}
+.tower-title{display:inline-block;padding:2px 10px;border:1px solid rgba(240,200,90,.65);border-radius:999px;color:#f0c85a;font-size:14px;font-weight:800;vertical-align:middle}
+.tower-title-large{font-size:17px;background:rgba(240,200,90,.14);box-shadow:0 0 12px rgba(240,200,90,.25)}
+.tower-stage-tabs,.tower-deck-stage-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.tower-stage-tabs button{padding:8px 12px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:12px;background:transparent;color:inherit;cursor:pointer;text-align:left}
+.tower-stage-tabs button.active{border-color:rgba(90,190,145,.7);background:rgba(70,180,130,.14)}
+.tower-stage-tabs small{display:block;color:var(--muted,#9aa8bc);font-size:11px}
+.tower-ace-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+.tower-ace-controls .small-outline.active{border-color:rgba(240,200,90,.8);color:#f0c85a}
+.tower-choice-panel{border-color:rgba(240,200,90,.55)}
+.tower-choice-options{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 14px}

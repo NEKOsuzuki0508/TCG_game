@@ -204,7 +204,7 @@ function accountApplyData(data) {
     deckSlots = clean.decks.map(x => x ? x.slice() : null); saveDeckSlots();
     config.picks = clean.picks.map(x => x.slice()); saveConfig();
     // チャレンジ編成・チャレンジデッキはローカル保存のみでクラウド同期対象外（従来の challengePicks と同じ扱い）。
-    deckDraft = deckEditTarget === 'tower' ? (typeof ensureTowerState === 'function' && validateDeckArray(ensureTowerState().deck) ? deckToCounts(ensureTowerState().deck) : deckRecommended(deckEditFormationIds())) : deckEditTarget === 'challenge' ? (validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds())) : (deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]));
+    deckDraft = deckEditTarget === 'tower' ? (typeof ensureTowerState === 'function' && validateDeckArray(towerDeckForStage(ensureTowerState(), deckEditTowerStage), deckEditOptions()) ? deckToCounts(towerDeckForStage(ensureTowerState(), deckEditTowerStage)) : deckRecommended(deckEditFormationIds())) : deckEditTarget === 'challenge' ? (validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds())) : (deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]));
   } finally { accountSuppress = false }
 }
 async function accountDownload() {
