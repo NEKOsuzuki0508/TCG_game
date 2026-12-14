@@ -16,7 +16,7 @@ const DECK_CARD_INFO = {
 };
 let deckSlots = [null, null];
 let challengeDeck = null;
-let deckEditTarget = 'normal'; // 'normal'（青/赤） | 'challenge'（チャレンジ専用）
+let deckEditTarget = 'normal'; // 'normal'（青/赤） | 'challenge'（チャレンジ専用） | 'tower'（無限塔専用）
 let deckEditSide = 0;
 let deckDraft = null;
 let deckNotice = '';
@@ -71,7 +71,8 @@ function buildDeckForSide(side, ids) {
     // チャレンジ中は味方=チャレンジ専用デッキ、敵=編成からの自動作成デッキ。
     // 通常対戦の青/赤デッキはチャレンジに影響しない（逆も同様）。
     if (typeof challengeRunStage !== 'undefined' && Number.isInteger(challengeRunStage)) {
-        if (side === 0 && validateDeckArray(challengeDeck)) return shuffled(challengeDeck);
+        if (side === 0 && typeof challengeRunLevel !== 'undefined' && challengeRunLevel === 'tower' && typeof ensureTowerState === 'function' && validateDeckArray(ensureTowerState().deck)) return shuffled(ensureTowerState().deck);
+        if (side === 0 && !(typeof challengeRunLevel !== 'undefined' && challengeRunLevel === 'tower') && validateDeckArray(challengeDeck)) return shuffled(challengeDeck);
         return buildDeck(ids);
     }
     if (validateDeckArray(deckSlots[side])) return shuffled(deckSlots[side]);
@@ -79,6 +80,7 @@ function buildDeckForSide(side, ids) {
 }
 function deckEditFormationIds() {
     // デッキ編集中の対象編成（おすすめ配分・必要カード判定の基準）。
+    if (deckEditTarget === 'tower' && typeof towerFormationIds === 'function') return towerFormationIds();
     if (deckEditTarget === 'challenge' && typeof challengeFormationIds === 'function') return challengeFormationIds();
     return config.picks[deckEditSide];
 }
@@ -95,6 +97,13 @@ function openDeckEditor(side, resetDraft) {
 function openChallengeDeckEditor() {
     deckEditTarget = 'challenge';
     deckDraft = validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds());
+    deckNotice = '';
+    config.view = 'deck';
+}
+function openTowerDeckEditor() {
+    deckEditTarget = 'tower';
+    const state = typeof ensureTowerState === 'function' ? ensureTowerState() : null;
+    deckDraft = state && validateDeckArray(state.deck) ? deckToCounts(state.deck) : deckRecommended(deckEditFormationIds());
     deckNotice = '';
     config.view = 'deck';
 }
@@ -146,13 +155,13 @@ function deckItem(name) {
 }
 function renderDeckEditor() {
     if (!deckDraft) openDeckEditor(0, true);
-    const challenge = deckEditTarget === 'challenge';
+    const tower = deckEditTarget === 'tower'; const challenge = deckEditTarget === 'challenge' || tower;
     const res = validateDeckCounts(deckDraft), requirements = deckTeamRequirements(deckEditFormationIds());
     const missing = requirements.filter(x => !deckDraft[x]);
     const totalStyle = res.total === 60 ? 'okay' : res.total > 60 ? 'too-many' : 'short';
     const outline = `<div class="deck-summary"><div class="deck-number ${totalStyle}"><span>デッキ枚数</span><strong>${res.total}<em> / 60枚</em></strong><div class="deck-progress"><i style="width:${Math.min(res.total / 60 * 100, 100)}%"></i></div></div><div class="deck-summary-stat"><small>MP構成</small><b>${res.mp.join(' / ')}</b><span>1MP / 2MP / 3MP</span></div><div class="deck-summary-stat"><small>属性カード</small><b>${DECK_ELEMENT_CARDS.reduce((sum, n) => sum + deckDraft[n], 0)}枚</b><span>7属性から配分</span></div><div class="deck-summary-stat"><small>補助カード</small><b>${DECK_SUPPORT_CARDS.reduce((sum, n) => sum + deckDraft[n], 0)}枚</b><span>1ターンに1枚使用可能</span></div><div class="deck-summary-stat"><small>特殊カード</small><b>${deckDraft[EXCEED_CARD] || 0}枚</b><span>超過機構（補助枠とは別）</span></div></div>`;
-    return `<section class="pagehead"><p class="eyebrow">${challenge ? 'CHALLENGE DECK WORKSHOP' : '60-CARD DECK WORKSHOP'}</p><h1>${challenge ? 'チャレンジデッキ編成' : 'デッキ編成'} <span>60枚を自由に構築</span></h1><p>${challenge ? 'チャレンジ専用のデッキです。通常対戦の青・赤チームのデッキとは独立に保存され、チャレンジの味方側でのみ使用します。未登録の場合はチャレンジ編成から自動作成します。' : 'キャラクターの6人編成とは別に、技の支払いに使うMP・特殊コストと、補助カード・特殊カード（超過機構）を選びます。作成した構成は次の対戦開始時にシャッフルして使用します。チャレンジ用デッキはチャレンジ画面から別に編成できます。'}</p></section>
- <section class="deck-toolbar panel">${challenge ? `<div class="deck-side-switch"><button type="button" class="active">チャレンジ専用 <small>${validateDeckArray(challengeDeck) ? 'カスタム' : '自動'}</small></button><button type="button" data-act="challengeHome">← チャレンジ画面へ戻る</button></div>` : `<div class="deck-side-switch"><button type="button" data-act="deckSide" data-side="0" class="${deckEditSide === 0 ? 'active' : ''}">青チーム <small>${deckSlots[0] ? 'カスタム' : '自動'}</small></button><button type="button" data-act="deckSide" data-side="1" class="${deckEditSide === 1 ? 'active' : ''}">赤 / AIチーム <small>${deckSlots[1] ? 'カスタム' : '自動'}</small></button></div>`}<div class="deck-head-actions"><button type="button" class="small-outline" data-act="deckAuto">おすすめ配分</button><button type="button" class="small-outline" data-act="deckZero">すべて0枚</button></div></section>
+    return `<section class="pagehead"><p class="eyebrow">${tower ? 'ENDLESS TOWER DECK WORKSHOP' : challenge ? 'CHALLENGE DECK WORKSHOP' : '60-CARD DECK WORKSHOP'}</p><h1>${tower ? '無限塔デッキ編成' : challenge ? 'チャレンジデッキ編成' : 'デッキ編成'} <span>60枚を自由に構築</span></h1><p>${challenge ? 'チャレンジ専用のデッキです。通常対戦の青・赤チームのデッキとは独立に保存され、チャレンジの味方側でのみ使用します。未登録の場合はチャレンジ編成から自動作成します。' : 'キャラクターの6人編成とは別に、技の支払いに使うMP・特殊コストと、補助カード・特殊カード（超過機構）を選びます。作成した構成は次の対戦開始時にシャッフルして使用します。チャレンジ用デッキはチャレンジ画面から別に編成できます。'}</p></section>
+ <section class="deck-toolbar panel">${challenge ? `<div class="deck-side-switch"><button type="button" class="active">${tower ? '無限塔専用' : 'チャレンジ専用'} <small>${validateDeckArray(tower && typeof ensureTowerState === 'function' ? ensureTowerState().deck : challengeDeck) ? 'カスタム' : '自動'}</small></button><button type="button" data-act="challengeHome">← チャレンジ画面へ戻る</button></div>` : `<div class="deck-side-switch"><button type="button" data-act="deckSide" data-side="0" class="${deckEditSide === 0 ? 'active' : ''}">青チーム <small>${deckSlots[0] ? 'カスタム' : '自動'}</small></button><button type="button" data-act="deckSide" data-side="1" class="${deckEditSide === 1 ? 'active' : ''}">赤 / AIチーム <small>${deckSlots[1] ? 'カスタム' : '自動'}</small></button></div>`}<div class="deck-head-actions"><button type="button" class="small-outline" data-act="deckAuto">おすすめ配分</button><button type="button" class="small-outline" data-act="deckZero">すべて0枚</button></div></section>
  ${outline}
  ${deckNotice ? `<div class="notice" role="status">${escapeHTML(deckNotice)}</div>` : ''}
  ${res.errors.length ? `<div class="deck-invalid" role="alert"><strong>修正が必要</strong>　${escapeHTML(res.errors.join('／'))}</div>` : `<div class="deck-valid"><strong>編成条件を満たしています。</strong> 対戦用デッキとして保存できます。</div>`}
@@ -161,6 +170,6 @@ function renderDeckEditor() {
  <section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SPECIAL COST</p><h2>特殊コストカード</h2></div><small>技の属性コスト</small></div><div class="deck-list">${DECK_ELEMENT_CARDS.map(deckItem).join('')}</div></section></div>
  <div class="deck-main"><section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SUPPORT</p><h2>補助カード</h2></div><small>公式ルールの11種類</small></div><div class="deck-list">${DECK_SUPPORT_CARDS.map(deckItem).join('')}</div></section>
  <section class="panel deck-section"><div class="section-top"><div><p class="eyebrow">SPECIAL</p><h2>特殊カード</h2></div><small>補助カードとは別枠</small></div><div class="deck-list">${[EXCEED_CARD].map(deckItem).join('')}</div></section></div></div>
- <section class="panel deck-save-panel"><div class="deck-save-info"><h2>${challenge ? 'チャレンジに適用' : sideLabel(deckEditSide) + 'に適用'}</h2><p>「保存する」で、${challenge ? 'チャレンジ専用の' : 'このチームの'}60枚をブラウザに保存します。現在進行中の対戦にある山札・手札は変更されません。</p><p class="muted">カスタム未登録時は、${challenge ? 'チャレンジ編成' : '選んだキャラクター'}の持ち技から作ったデッキを自動使用します。</p></div><div class="deck-save-actions"><button class="primary-btn" data-act="deckSave" ${res.valid ? '' : 'disabled'}>この60枚を保存する</button>${challenge ? '<button class="small-outline" data-act="challengeHome">チャレンジ画面へ戻る</button>' : `<button class="small-outline" data-act="deckCopy" ${res.valid ? '' : 'disabled'}>もう一方のチームへコピー</button>`}<button class="small-outline" data-act="deckReset">自動編成に戻す</button></div></section>
+ <section class="panel deck-save-panel"><div class="deck-save-info"><h2>${tower ? '無限塔に適用' : challenge ? 'チャレンジに適用' : sideLabel(deckEditSide) + 'に適用'}</h2><p>「保存する」で、${challenge ? 'チャレンジ専用の' : 'このチームの'}60枚をブラウザに保存します。現在進行中の対戦にある山札・手札は変更されません。</p><p class="muted">カスタム未登録時は、${challenge ? 'チャレンジ編成' : '選んだキャラクター'}の持ち技から作ったデッキを自動使用します。</p></div><div class="deck-save-actions"><button class="primary-btn" data-act="deckSave" ${res.valid ? '' : 'disabled'}>この60枚を保存する</button>${challenge ? '<button class="small-outline" data-act="challengeHome">チャレンジ画面へ戻る</button>' : `<button class="small-outline" data-act="deckCopy" ${res.valid ? '' : 'disabled'}>もう一方のチームへコピー</button>`}<button class="small-outline" data-act="deckReset">自動編成に戻す</button></div></section>
  <section class="panel deck-transfer"><h2>デッキをバックアップ・復元</h2><p>青・赤両方とチャレンジ専用の保存デッキをJSONとして書き出せます。別のブラウザに移す場合も使用できます。</p><div class="deck-transfer-actions"><button class="small-outline" data-act="deckExport">デッキをJSONで保存</button><label class="file-button">JSONを読み込む<input type="file" accept=".json,application/json" data-act="deckImportFile" hidden></label></div></section>`;
 }

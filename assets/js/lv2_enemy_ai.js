@@ -3,7 +3,7 @@
    Each stage module registers globalThis.__lv2EnemyAI.<formation> =
    { lineup, action }. The dispatcher at the end routes pickAiLineup /
    takeAiAction to the routine only during Challenge Lv.2 battles
-   (game.challenge.id === 'challenge2'); Lv.1 and normal battles keep
+   (game.challenge.id === 'challenge2' or 'tower'); Lv.1 and normal battles keep
    the generic AI. Routines use public board state + enemy hand MP
    only (no player hand / planned-lineup peeking). */
 
@@ -1283,7 +1283,7 @@
   const genericPickAiLineup = pickAiLineup;
   const genericTakeAiAction = takeAiAction;
   function lv2Routine() {
-    if (!game || !game.challenge || game.challenge.id !== 'challenge2') return null;
+    if (!game || !game.challenge || (game.challenge.id !== 'challenge2' && game.challenge.id !== 'tower')) return null;
     const registry = globalThis.__lv2EnemyAI || {};
     return registry[game.challenge.formation] || null;
   }

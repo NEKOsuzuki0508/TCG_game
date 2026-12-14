@@ -3252,3 +3252,10 @@ a {
 .empty-field-slot .empty-slot { flex: 1; }
 .field-slot.drop-target > .empty-slot { outline: 2px dashed #7be5f0; outline-offset: 2px; }
 .empty-slot { align-content: center; }
+/* 無限塔 */
+.mode-tabs{grid-template-columns:repeat(3,1fr)}
+.tower-habs-list{display:grid;gap:8px;margin-top:12px}
+.tower-habs-row{display:grid;grid-template-columns:32px 90px minmax(0,1fr) auto;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line,rgba(255,255,255,.12));border-radius:12px}
+.tower-habs-row b{font-size:18px}
+.tower-habs-value{color:var(--muted,#9aa8bc)}
+@media(max-width:620px){.tower-habs-row{grid-template-columns:28px 70px minmax(0,1fr) auto}}
