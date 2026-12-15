@@ -164,6 +164,7 @@ async function accountConnectAfterAuth({ registered = false } = {}) {
       await syncChallenge1ProgressFromCloud();
       if(typeof syncChallenge2ProgressFromCloud==='function') await syncChallenge2ProgressFromCloud();
       if(typeof syncTowerFromCloud==='function') await syncTowerFromCloud();
+      if(typeof syncDailyFromCloud==='function') await syncDailyFromCloud();
     }
     render();
     if (accountPending && accountReady) { accountPending = false; accountMarkDirty() }
