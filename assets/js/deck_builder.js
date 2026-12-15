@@ -156,7 +156,9 @@ function importDeckFile(json) {
     deckNotice = 'デッキ60枚を読み込みました。「保存する」で次の対戦に適用できます。';
 }
 function deckTeamRequirements(ids) {
-    return [...new Set((ids || []).flatMap(id => HERO_MAP[id]?.skills?.flatMap(s => s.special || []) || []))].map(x => x + 'カード');
+    const specials = [...new Set((ids || []).flatMap(id => HERO_MAP[id]?.skills?.flatMap(s => s.special || []) || []))];
+    if ((ids || []).includes(100) && typeof momoBuildForSide === 'function') for (const side of [0, 1]) { const b = momoBuildForSide(side); const sk = b.skill ? HERO_MAP[b.skill.cardId]?.skills?.[b.skill.skillIndex] : null; for (const sp of sk?.special || []) if (!specials.includes(sp)) specials.push(sp); }
+    return specials.map(x => x + 'カード');
 }
 function deckItem(name) {
     const count = deckDraft[name] || 0;

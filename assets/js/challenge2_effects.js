@@ -204,8 +204,8 @@ function challenge2Combustion(target){
 function challenge2EndRound(){
   for(let side=0;side<2;side++)if(c2Has(side,1234)&&game.players[side].attacks>=3)game.players[side].c2OlgaDiscount=true;
 }
-async function challenge2SkillEffect(h,i,t){
-  const id=h.id,side=ownerOf(h),foes=field(1-side),allies=field(side),sk=HERO_MAP[id].skills[i];
+async function challenge2SkillEffect(h,i,t,sourceId=null){
+  const id=sourceId??h.id,side=ownerOf(h),foes=field(1-side),allies=field(side),sk=HERO_MAP[id].skills[i];
   const hit=async(target,power,bonus=0,opts={})=>{if(target&&target.hp>0)await damage(h,target,power,opts.trueOnly?power+bonus:bonus,{name:sk.name,...opts});};
   const fixed=(target,n,label=sk.name)=>c2True(h,target,n,label);
   switch(id){

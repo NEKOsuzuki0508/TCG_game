@@ -92,7 +92,7 @@ function accountStableValue(value) {
 }
 function accountComparableData(data) {
   const clean = accountValidateData(data);
-  return { formations: clean.formations, decks: clean.decks, cards: clean.cards, picks: clean.picks };
+  return { formations: clean.formations, decks: clean.decks, cards: clean.cards, picks: clean.picks, momoBuilds: clean.momoBuilds };
 }
 function accountFingerprint(data) {
   const text = JSON.stringify(accountStableValue(data));
@@ -178,7 +178,7 @@ async function accountRestoreSession() {
   } catch (_) { accountSaveToken(''); accountUser = null; accountReady = false; accountVersion = null; render() }
 }
 function accountData() {
-  return { format: PROFILE_FORMAT, formations: savedFormations.map(x => ({ ...x })), decks: deckSlots.map(x => x ? x.slice() : null), cards: USER_CARDS.map(x => ({ ...x })), picks: config.picks.map(x => x.slice()) };
+  return { format: PROFILE_FORMAT, formations: savedFormations.map(x => ({ ...x })), decks: deckSlots.map(x => x ? x.slice() : null), cards: USER_CARDS.map(x => ({ ...x })), picks: config.picks.map(x => x.slice()), momoBuilds: [0, 1].map(s => cleanMomoBuild(config.momoBuilds?.[s])) };
 }
 function accountValidateData(data) {
   if (!data || data.format !== PROFILE_FORMAT) throw Error('保存データの形式が違います');
@@ -191,7 +191,8 @@ function accountValidateData(data) {
   if (!Array.isArray(data.picks) || data.picks.length !== 2 || !data.picks.every(x => Array.isArray(x) && x.length === 6 && new Set(x).size === 6 && x.every(n => Number.isSafeInteger(n) && n > 0))) throw Error('編成データが不正です');
   const available = new Set([...existing, ...cards.map(x => x.id)]);
   if (!data.picks.every(x => x.every(id => available.has(id)))) throw Error('選択編成に未登録カードが含まれています');
-  return { formations, cards, decks: data.decks, picks: data.picks };
+  const momoBuilds = [0, 1].map(s => cleanMomoBuild(Array.isArray(data.momoBuilds) ? data.momoBuilds[s] : null));
+  return { formations, cards, decks: data.decks, picks: data.picks, momoBuilds };
 }
 function accountApplyData(data) {
   const clean = accountValidateData(data); // 変更前にすべて検証
@@ -202,7 +203,7 @@ function accountApplyData(data) {
     USER_CARDS = clean.cards; localStorage.setItem(USER_CARD_KEY, JSON.stringify(USER_CARDS)); syncCardDatabase();
     savedFormations = clean.formations; saveFormations();
     deckSlots = clean.decks.map(x => x ? x.slice() : null); saveDeckSlots();
-    config.picks = clean.picks.map(x => x.slice()); saveConfig();
+    config.picks = clean.picks.map(x => x.slice()); config.momoBuilds = clean.momoBuilds; saveConfig();
     // チャレンジ編成・チャレンジデッキはローカル保存のみでクラウド同期対象外（従来の challengePicks と同じ扱い）。
     deckDraft = deckEditTarget === 'tower' ? (typeof ensureTowerState === 'function' && validateDeckArray(towerDeckForStage(ensureTowerState(), deckEditTowerStage), deckEditOptions()) ? deckToCounts(towerDeckForStage(ensureTowerState(), deckEditTowerStage)) : deckRecommended(deckEditFormationIds())) : deckEditTarget === 'challenge' ? (validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds())) : (deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]));
   } finally { accountSuppress = false }

@@ -3292,3 +3292,15 @@ input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visibl
   .tower-stage-tabs button{min-height:42px}
   .mode-tabs button{min-height:52px}
 }
+
+/* No.100モモ設定（2026-12-15） */
+.momo-build-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0}
+.momo-builder{width:min(760px,100%)}
+.momo-stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0}
+.momo-stat-grid label{display:grid;gap:6px;font-size:13px}
+.momo-stat-grid input{background:#0f1a27;color:#eaf3ff;border:1px solid #3a526b;border-radius:9px;padding:10px;min-height:42px}
+.momo-total{font-weight:700}
+.momo-total.is-error{color:#ff9d8a}
+.momo-total.is-ok{color:#8fe3b0}
+.momo-skill-list button.selected{border-color:rgba(240,200,90,.85);background:rgba(240,200,90,.12)}
+@media(max-width:700px){.momo-stat-grid{grid-template-columns:repeat(2,1fr)}}

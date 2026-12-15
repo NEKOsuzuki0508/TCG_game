@@ -18,6 +18,14 @@ function validPreset(p) {
     if (!Array.isArray(p.ids) || p.ids.length !== 6 || new Set(p.ids).size !== 6 || !p.ids.every(n => Number.isSafeInteger(n) && n > 0)) return false;
     if (p.includeDeck !== undefined && typeof p.includeDeck !== 'boolean') return false;
     if (p.includeDeck === true && p.deck !== null && !validateDeckArray(p.deck)) return false;
+    if (p.momoBuild !== undefined && p.momoBuild !== null) {
+        const b = p.momoBuild;
+        if (!b || typeof b !== 'object' || Array.isArray(b)) return false;
+        let total = 0;
+        for (const k of ['hp', 'attack', 'defense', 'speed']) { if (!Number.isInteger(b[k]) || b[k] < 0 || b[k] > 360 || b[k] % 5 !== 0) return false; total += b[k] }
+        if (b.hp <= 0 || total > 360) return false;
+        if (b.skill !== null && b.skill !== undefined && (!b.skill || typeof b.skill !== 'object' || !Number.isSafeInteger(b.skill.cardId) || b.skill.cardId <= 0 || !Number.isInteger(b.skill.skillIndex) || b.skill.skillIndex < 0 || b.skill.skillIndex > 20)) return false;
+    }
     if (p.createdAt !== undefined && !Number.isFinite(p.createdAt)) return false;
     if (p.updatedAt !== undefined && !Number.isFinite(p.updatedAt)) return false;
     return true;
@@ -27,7 +35,7 @@ function normalizePresets(input) {
     let ids = new Set(); return input.map(p => {
         if (!validPreset(p)) throw Error('編成データの形式、カード番号、またはデッキ条件が不正です');
         if (ids.has(p.id)) throw Error('保存IDが重複しています'); ids.add(p.id);
-        return { id: p.id, name: p.name.trim(), ids: p.ids.slice(), includeDeck: !!p.includeDeck, deck: p.includeDeck ? (p.deck?.slice() || null) : null, createdAt: p.createdAt || Date.now(), updatedAt: p.updatedAt || Date.now() };
+        return { id: p.id, name: p.name.trim(), ids: p.ids.slice(), includeDeck: !!p.includeDeck, deck: p.includeDeck ? (p.deck?.slice() || null) : null, ...(p.momoBuild ? { momoBuild: typeof cleanMomoBuild === 'function' ? cleanMomoBuild(p.momoBuild) : p.momoBuild } : {}), createdAt: p.createdAt || Date.now(), updatedAt: p.updatedAt || Date.now() };
     });
 }
 function saveFormations() {
@@ -59,7 +67,7 @@ function saveNamedFormation(name, side, includeDeck, editId) {
     let deck = includeDeck ? (deckSlots[side]?.slice() || null) : null;
     if (deck && !validateDeckArray(deck)) throw Error('保存対象の60枚デッキが不正です');
     const prev = editId ? savedFormations.find(x => x.id === editId) : null;
-    const item = { id: prev?.id || newPresetId(), name, ids, includeDeck: !!includeDeck, deck, createdAt: prev?.createdAt || Date.now(), updatedAt: Date.now() };
+    const item = { id: prev?.id || newPresetId(), name, ids, includeDeck: !!includeDeck, deck, ...(ids.includes(100) && typeof cleanMomoBuild === 'function' ? { momoBuild: cleanMomoBuild(config.momoBuilds?.[side]) } : {}), createdAt: prev?.createdAt || Date.now(), updatedAt: Date.now() };
     if (!prev && savedFormations.length >= MAX_PRESETS) throw Error(`最大${MAX_PRESETS}編成までです`);
     if (prev) savedFormations = savedFormations.map(x => x.id === prev.id ? item : x); else savedFormations.unshift(item);
     saveFormations(); presetEditingId = null; return item;
@@ -69,7 +77,7 @@ function useNamedFormation(id, side) {
     if (!item) throw Error('保存した編成が見つかりません');
     if (presetHasChallengeOnly(item)) throw Error('1100番台以降のキャラクターを含む編成は通常対戦では使用できません（チャレンジ専用です）');
     if (!presetAvailable(item)) throw Error('未登録のカードがあります。カード管理から該当カードを追加してください');
-    config.picks[side] = item.ids.slice(); config.casualPicks[side] = item.ids.slice(0, 3); saveConfig();
+    config.picks[side] = item.ids.slice(); config.casualPicks[side] = item.ids.slice(0, 3); if (item.momoBuild && typeof cleanMomoBuild === 'function') { config.momoBuilds = [0, 1].map(s => cleanMomoBuild(config.momoBuilds?.[s])); config.momoBuilds[side] = cleanMomoBuild(item.momoBuild); } saveConfig();
     if (item.includeDeck) { deckSlots[side] = item.deck?.slice() || null; saveDeckSlots() }
     presetNotice = `「${item.name}」を${sideLabel(side)}に適用しました。${game ? '進行中の対戦には影響せず、次の新規対戦から使用します。' : '対戦を開始すると使用されます。'}`;
 }

@@ -37,7 +37,7 @@ const escapeHTML = t => String(t ?? '').replace(/[&<>"']/g, c => ESCAPE_HTML_MAP
 const rand = n => Math.floor(Math.random() * n);
 const roll = p => Math.random() < p;
 const shuffled = a => { let r = a.slice(); for (let i = r.length - 1; i > 0; i--) { const k = rand(i + 1);[r[i], r[k]] = [r[k], r[i]] } return r };
-let config = { mode: 'ai', aiDifficulty: 'easy', ruleMode: 'official', picks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(), FORMATIONS.find(f => f.key === 'mag').ids.slice()], casualPicks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(0, 3), FORMATIONS.find(f => f.key === 'mag').ids.slice(0, 3)], activeSide: 0, view: 'battle', showDetails: null, editorSide: null, challengePicks: null };
+let config = { mode: 'ai', aiDifficulty: 'easy', ruleMode: 'official', picks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(), FORMATIONS.find(f => f.key === 'mag').ids.slice()], casualPicks: [FORMATIONS.find(f => f.key === 'counter').ids.slice(0, 3), FORMATIONS.find(f => f.key === 'mag').ids.slice(0, 3)], activeSide: 0, view: 'battle', showDetails: null, editorSide: null, challengePicks: null, momoBuilds: [null, null] };
 let game = null; let selected = null; let waiting = false; let lastOutcome = ''; let sacrificeResolver = null;
 const LSKEY = 'tcg_vivid_state_v2';
 const CHALLENGE1_PROGRESS_KEY = 'tcg_challenge1_progress_v1';
@@ -264,11 +264,38 @@ function alive(side) {
 function others(side) { return field(1 - side) }
 function teammate(h) { return field(ownerOf(h)) }
 function heroName(h) { return h?.name || '対象' }
-function mkRuntime(id, side) { let c = HERO_MAP[id]; return { uid: side + '_' + id, id, baseId: Number.isInteger(c.baseId) ? c.baseId : id, name: c.name, maxHp: c.hp, hp: c.hp, baseA: c.attack, baseD: c.defense, baseS: c.speed, buffs: [], marks: 0, nextBarrier: 0, nextCommercialBarrier: 0, burn: 0, poison: 0, sleep: 0, confusion: 0, charm: 0, combustion: 0, banSkills: 0, banAttackTurn: -1, skipNextAction: 0, nextIn: [], nextOut: [], nextHalf: 0, immuneTurn: -1, shieldTurn: -1, tauntTurn: -1, entered: false, enteredTurn: 0, wasInFieldPreviousTurn: false, acted: false, turnStartHp: c.hp, damageTakenThisTurn: 0, fukutsuUsed: false, actionNameCursor: 0, flags: {}, usedSkills: {}, traitUses: 0, deathProcessed: false, side } }
-function battleSkills(h) { return [...(HERO_MAP[h.id]?.skills || []), ...(h.copiedSkills || []).map(x => ({ ...x.skill, copiedFrom: x.sourceName }))] }
-function battleSkill(h, index) { const base = HERO_MAP[h.id]?.skills || []; if (index >= 0 && index < base.length) return base[index]; const copied = (h.copiedSkills || [])[index - base.length]; return copied ? { ...copied.skill, copiedFrom: copied.sourceName } : undefined }
+// No.100モモ「たくさんあそんでね」: ステータス配分と追加技は編成時に設定して
+// config.momoBuilds[side] に保存する（青=通常/チャレンジ/塔、赤=通常対戦の相手側）。
+// 未設定・不正値はデフォルト配分（合計360）へフォールバックし、HP0のまま戦闘に入らない。
+const MOMO_DEFAULT_BUILD = { hp: 120, attack: 80, defense: 80, speed: 80, skill: { cardId: 24, skillIndex: 0 } };
+function cleanMomoBuild(raw) {
+  const d = MOMO_DEFAULT_BUILD;
+  if (!raw || typeof raw !== 'object') return { ...d, skill: { ...d.skill } };
+  const vals = {};
+  for (const k of ['hp', 'attack', 'defense', 'speed']) {
+    const v = Number(raw[k]);
+    if (!Number.isInteger(v) || v < 0 || v > 360 || v % 5 !== 0) return { ...d, skill: { ...d.skill } };
+    vals[k] = v;
+  }
+  if (vals.hp <= 0 || vals.hp + vals.attack + vals.defense + vals.speed > 360) return { ...d, skill: { ...d.skill } };
+  let skill = null;
+  if (raw.skill && typeof raw.skill === 'object') {
+    const card = HERO_MAP[raw.skill.cardId];
+    if (card && Number.isInteger(raw.skill.skillIndex) && card.skills?.[raw.skill.skillIndex]) skill = { cardId: raw.skill.cardId, skillIndex: raw.skill.skillIndex };
+  }
+  return { ...vals, skill };
+}
+function momoBuildForSide(side) { return cleanMomoBuild(config.momoBuilds?.[side === 1 ? 1 : 0]) }
+function momoSkillPool() {
+  return CARD_DATA.flatMap(c => (c.skills || []).map((skill, skillIndex) => ({ cardId: c.id, cardName: c.name, skillIndex, skill })));
+}
+function mkRuntime(id, side) { let c = HERO_MAP[id]; const momo = id === 100 ? momoBuildForSide(side) : null; const stats = momo || c; return { uid: side + '_' + id, id, baseId: Number.isInteger(c.baseId) ? c.baseId : id, name: c.name, maxHp: stats.hp, hp: stats.hp, baseA: stats.attack, baseD: stats.defense, baseS: stats.speed, buffs: [], marks: 0, nextBarrier: 0, nextCommercialBarrier: 0, burn: 0, poison: 0, sleep: 0, confusion: 0, charm: 0, combustion: 0, banSkills: 0, banAttackTurn: -1, skipNextAction: 0, nextIn: [], nextOut: [], nextHalf: 0, immuneTurn: -1, shieldTurn: -1, tauntTurn: -1, entered: false, enteredTurn: 0, wasInFieldPreviousTurn: false, acted: false, turnStartHp: stats.hp, damageTakenThisTurn: 0, fukutsuUsed: false, actionNameCursor: 0, flags: {}, usedSkills: {}, traitUses: 0, deathProcessed: false, side, ...(momo?.skill ? { momoBuild: momo, copiedSkills: [{ sourceId: momo.skill.cardId, sourceName: HERO_MAP[momo.skill.cardId].name, skillIndex: momo.skill.skillIndex, momoExtra: true, skill: JSON.parse(JSON.stringify(HERO_MAP[momo.skill.cardId].skills[momo.skill.skillIndex])) }] } : momo ? { momoBuild: momo } : {}) } }
+function battleSkills(h) { return [...(HERO_MAP[h.id]?.skills || []), ...(h.copiedSkills || []).map(x => ({ ...x.skill, copiedFrom: x.sourceName, sourceId: x.sourceId, skillIndex: x.skillIndex, momoExtra: !!x.momoExtra }))] }
+function battleSkill(h, index) { const base = HERO_MAP[h.id]?.skills || []; if (index >= 0 && index < base.length) return base[index]; const copied = (h.copiedSkills || [])[index - base.length]; return copied ? { ...copied.skill, copiedFrom: copied.sourceName, sourceId: copied.sourceId, skillIndex: copied.skillIndex, momoExtra: !!copied.momoExtra } : undefined }
 function buildDeck(ids) {
-  let specials = [...new Set(ids.flatMap(id => HERO_MAP[id].skills.flatMap(s => s.special)))]; let cards = [];
+  let specials = [...new Set(ids.flatMap(id => HERO_MAP[id].skills.flatMap(s => s.special)))];
+  if (ids.includes(100)) for (const side of [0, 1]) { const b = momoBuildForSide(side); const sk = b.skill ? HERO_MAP[b.skill.cardId]?.skills?.[b.skill.skillIndex] : null; for (const sp of sk?.special || []) if (!specials.includes(sp)) specials.push(sp); }
+  let cards = [];
   if (specials.length) { cards.push(...Array(14).fill('1MP'), ...Array(9).fill('2MP'), ...Array(5).fill('3MP')); let spec = Array.from({ length: 20 }, (_, i) => specials[i % specials.length] + 'カード'); cards.push(...spec) }
   else cards.push(...Array(21).fill('1MP'), ...Array(16).fill('2MP'), ...Array(11).fill('3MP'));
   // 12補助カード：全種類各1枚。60枚を維持するため3MPカードを調整する。
@@ -328,7 +355,8 @@ function heal(h, n) { if (!h || h.hp <= 0) return; let prev = h.hp; h.hp = Math.
 function magnet(h, n = 1, skillOrigin = true) { if (!h || h.hp <= 0) return; let count = typeof enemy1100MagnetCount === 'function' ? enemy1100MagnetCount(h,n,skillOrigin) : n; if (typeof hasAlive === 'function' && hasAlive(1 - ownerOf(h), 1002) && roll(.6)) { count++; log('ルネ「蒼雷華」：磁気波動を1枚追加'); } for (let i = 0; i < count; i++) { if (h.marks < 3) { h.marks++; log(`⚡ ${h.name}に磁気波動（${h.marks}/3）`); if(typeof enemy1100MagnetApplied==='function')enemy1100MagnetApplied(h) } else { const side = 1 - ownerOf(h), bonus = ((typeof hasField === 'function' && hasField(side, 1001)) ? 5 : 0) + ((typeof hasField === 'function' && hasField(side, 1010)) ? 5 : 0); if(typeof enemy1100TeamHas==='function'&&enemy1100TeamHas(side)&&typeof enemy1100True==='function')enemy1100True(null,h,15,'磁気波動の超過');else directDamage(null,h,15+bonus,'磁気波動の超過',false); if(typeof enemy1100MagnetOverflow==='function')enemy1100MagnetOverflow(h) } } }
 function burst(h, n, initiator = null, neighbors = null) { if (!h || h.hp <= 0) return; let amt = Math.min(h.marks, n || h.marks); h.marks -= amt; if (amt) { const adjacent = (neighbors || enemyAdjacent(h).slice()); const side = 1 - ownerOf(h); const level1 = typeof enemy1100TeamHas==='function'&&enemy1100TeamHas(side); const perMark = level1 ? 20 + (typeof enemy1100Has==='function'&&enemy1100Has(side,1101)?10:0) + (typeof enemy1100Alive==='function'&&enemy1100Alive(side,1110)?10:0) : 10 + ((typeof hasField==='function'&&hasField(side,1001))?5:0) + ((typeof hasField==='function'&&hasField(side,1010))?5:0); const adelFlat = level1 && typeof enemy1100Alive==='function' && enemy1100Alive(side,1119) && typeof enemy1100Debilitated==='function' && enemy1100Debilitated(h) ? 10 : 0; log(`⚡ ${h.name}の磁気波動${amt}枚が炸裂`); directDamage(null,h,perMark*amt+adelFlat,'磁気波動の炸裂',false); if(typeof enemy1100MagnetBurst==='function')enemy1100MagnetBurst(h,amt,initiator,adjacent); if (typeof sourceOnMagnet === 'function') sourceOnMagnet(h, 'burst', initiator, adjacent) } }
 function ailment(h, kind, sourceUid = null) { if (!h || h.hp <= 0) return; if (kind === 'burn' || kind === 'poison') { h[kind]++; log(`状態異常：${h.name}に${kind === 'burn' ? 'やけど' : 'どく'} ${h[kind]}`) } else if (kind === 'charm') { const sources = h.charmSources || (h.charmSources = []); if (sourceUid && sources.includes(sourceUid)) { log(`状態異常：${h.name}はすでに同じキャラクターからみりょうを受けている（重ね掛け不可）`) } else { if (sourceUid) sources.push(sourceUid); h.charm = 1; log(`状態異常：${h.name}にみりょう`) } } else if (kind === 'confusion') { h.confusion = 3; h.confusionStacks = Math.min(2, (h.confusionStacks || 0) + 1); log(`状態異常：${h.name}にこんらん ${h.confusionStacks}重ね（3ターン）`) } else { h[kind] = Math.max(h[kind], 2); log(`状態異常：${h.name}にねむり`) } notifyDebuff(h) }
-function cure(h) { for (let k of ['sleep', 'burn', 'poison', 'confusion', 'charm']) if (h[k] > 0) { if (k === 'confusion') { h.confusionStacks = Math.max(0, (h.confusionStacks || 1) - 1); if (!h.confusionStacks) h.confusion = 0 } else if (k === 'sleep') h[k] = 0; else h[k] -= 1; if (k === 'charm' && h.charm <= 0) h.charmSources = []; log(`治療：${h.name}の状態異常を1つ解除`); return true } return false }
+function noteSleepCleared(h) { if (h && baseCardId(h) === 101 && game) h.sleepClearedTurn = game.turn }
+function cure(h) { for (let k of ['sleep', 'burn', 'poison', 'confusion', 'charm']) if (h[k] > 0) { if (k === 'confusion') { h.confusionStacks = Math.max(0, (h.confusionStacks || 1) - 1); if (!h.confusionStacks) h.confusion = 0 } else if (k === 'sleep') { h[k] = 0; noteSleepCleared(h) } else h[k] -= 1; if (k === 'charm' && h.charm <= 0) h.charmSources = []; log(`治療：${h.name}の状態異常を1つ解除`); return true } return false }
 function nextShield(h, n) { h.nextIn.push(n) }
 function extraAttack(h, n) { h.nextOut.push(n) }
 function wasAttacked(h) { return (h.flags.attackedTurn || 0) === game.turn }
@@ -336,7 +364,7 @@ function flagged(h, k) { return h.flags[k] === game.turn }
 function claim(h, k) { if (flagged(h, k)) return false; h.flags[k] = game.turn; return true }
 function useLimitFromText(text) { let s = String(text || ''); if (/1ターンに1回|1ターンにつき1回|各ターンに1回/.test(s) && !/バトル中|1バトル|ゲーム中/.test(s)) return null; let m = s.match(/1バトルにつき最大\s*(\d+)\s*(?:こ|個|回)まで/); if (m) return Math.max(1, Number(m[1])); m = s.match(/バトル中(?:に)?(\d+)回まで(?:しか使えない)?/); if (m) return Math.max(1, Number(m[1])); if (/バトル中(?:に)?1(?:回|度)|1バトル(?:につき)?1回|ゲーム中(?:に)?1回|1回しか使えない|一度しか使えない|1回だけ|1度だけ/.test(s)) return 1; return null }
 function skillUseLimit(skill) { return useLimitFromText(skill?.desc) }
-function skillExhausted(h, skill, index) { if (skill?.name === 'なかよくなる' && (h.copiedSkills || []).length >= 2) return true; let limit = skillUseLimit(skill); return limit !== null && Number(h.usedSkills?.[index] || 0) >= limit }
+function skillExhausted(h, skill, index) { if (skill?.name === 'なかよくなる' && (h.copiedSkills || []).filter(x => !x.momoExtra).length >= 2) return true; let limit = skillUseLimit(skill); return limit !== null && Number(h.usedSkills?.[index] || 0) >= limit }
 function traitUseLimit(h) { return useLimitFromText(HERO_MAP[h.id]?.trait) }
 function traitExhausted(h) { let limit = traitUseLimit(h); return limit !== null && Number(h.traitUses || 0) >= limit }
 function selectableTrait(h) { let t = String(HERO_MAP[h.id]?.trait || ''); return !h?.variableBanTrait && /このとくせいを発動する際には|この特性を発動する際には|とくせいを発動する際には|発動するか選択する|発動するかを選択する/.test(t) && !/仲間が敵から受けた攻撃/.test(t) }
@@ -417,7 +445,7 @@ async function damage(actor, target, power, bonusTrue = 0, options = {}) {
   if (target.hp <= 0) return 0;
   let before = target.hp; updateHp(target, -amount); if(ownerOf(actor)!==ownerOf(target))target.lastHitTurn=game.turn;
   log(`${actor.name}「${options.name || '攻撃'}」→ ${target.name}：${amount}ダメージ（${before}→${target.hp}）`);
-  if (target.sleep && amount > 0) { target.sleep = 0; log(`${target.name}のねむりが解除された`) }
+  if (target.sleep && amount > 0) { target.sleep = 0; noteSleepCleared(target); log(`${target.name}のねむりが解除された`) }
   if (amount > 0) {
     target.flags.attackedTurn = game.turn; target.lastAttackedTurn = game.turn;
     if (typeof sourceOnHit === 'function') sourceOnHit(actor, target, amount, options);
@@ -721,7 +749,14 @@ function nextActor() {
   let h = chosen.unit, s = chosen.side;
   if (h.skipNextAction > 0) { h.skipNextAction--; h.acted = true; log(`${h.name}は効果により行動できない`); return nextActor() }
   if (h.combustion > 0) { const burnDamage=h.combustionDamage||10; h.combustion = 0; h.combustionDamage=0; if (typeof sourceOnCombustion === 'function') sourceOnCombustion(h); if(typeof enemy1100Combustion==='function')enemy1100Combustion(h); if(typeof challenge2Combustion==='function')challenge2Combustion(h); directDamage(null, h, burnDamage, '燃焼の継続ダメージ', false); if (h.hp <= 0) { h.acted = true; if (processDeathQueue()) return; return nextActor() } }
-  if (h.sleep && traitNameOf(h) === 'そろそろ起きなきゃ') h.sleep = Math.max(0, h.sleep - 1); else if (h.sleep) { h.sleep = Math.max(0, h.sleep - 1); h.acted = true; log(`${h.name}はねむりで行動できない`); return nextActor() }
+  if (h.sleep && traitNameOf(h) === 'そろそろ起きなきゃ') { h.sleep = Math.max(0, h.sleep - 1); if (!h.sleep) noteSleepCleared(h) }
+  else if (h.sleep && baseCardId(h) === 101 && traitNameOf(h) === 'ねむりひめ') {
+    const awake = roll(.5);
+    h.sleep = Math.max(0, h.sleep - 1); if (!h.sleep) noteSleepCleared(h);
+    log(`${h.name}「ねむりひめ」：ねむり中の行動判定 50% → ${awake ? '成功（行動できる）' : '失敗'}`);
+    if (!awake) { h.acted = true; log(`${h.name}はねむりで行動できない`); return nextActor() }
+  }
+  else if (h.sleep) { h.sleep = Math.max(0, h.sleep - 1); if (!h.sleep) noteSleepCleared(h); h.acted = true; log(`${h.name}はねむりで行動できない`); return nextActor() }
   if (h.poison) { const chance = Math.pow(.9, h.poison), success = h.nextActionGuaranteed || roll(chance); log(`${h.name}：どくの行動判定 成功率${Math.round(chance * 100)}%${h.nextActionGuaranteed ? '（風カードで保証）' : ''} → ${success ? '成功' : '失敗'}`); if (!success) { h.acted = true; log(`${h.name}はどくで行動できない`); return nextActor() } }
   officialTraitAtAction(h); if (game.phase === 'ended') return;
   if (h.hp <= 0) { h.acted = true; if (processDeathQueue()) return; return nextActor() }
@@ -759,6 +794,14 @@ async function endRound() {
     if (h.exceedRejectTurn !== undefined && h.exceedRejectTurn <= game.turn) delete h.exceedRejectTurn;
     if (h.exceedConvertTurn !== undefined && h.exceedConvertTurn <= game.turn) { delete h.exceedConvertTurn; delete h.exceedConvertDamage; }
     if (h.exceedLiberate && h.exceedLiberate.turn <= game.turn) delete h.exceedLiberate;
+  }
+  for (let side = 0; side < 2; side++) for (const h of game.players[side].team) {
+    if (baseCardId(h) === 101 && h.sleepClearedTurn === game.turn && h.hp > 0 && !h.sleep) {
+      const again = roll(.4);
+      log(`${h.name}「ねむりひめ」：ねむり解除ターンの再ねむり判定 40% → ${again ? '成功（もう一度ねむり）' : '不発'}`);
+      if (again) ailment(h, 'sleep');
+    }
+    if (h.sleepClearedTurn !== undefined && h.sleepClearedTurn <= game.turn) delete h.sleepClearedTurn;
   }
   for (let s = 0; s < 2; s++) { let p = game.players[s]; for (let h of p.team) h.buffs = h.buffs.filter(b => b.until > game.turn) }
   // 戦闘終了条件：そのターン終了時、フィールド上の味方が全員倒れていた側が敗北。
@@ -836,7 +879,7 @@ async function actSkill(h, index, target) {
       if (target && (target.hp <= 0 || !field(ownerOf(target)).some(x => x.uid === target.uid))) log('超排撃（リジェクト）：同じ対象の' + target.name + 'が効果を受けられないため、2回目は不発');
       else { log('超排撃（リジェクト）：' + h.name + '「' + skill.name + '」の効果を2回目として解決'); manual = await skillEffect(h, index, target); }
     }
-  if (manual) { if (h.exceedRejectTurn === game.turn && game.manualPending) game.manualPending.exceedRepeat = { skillIndex: index, targetUid: target?.uid || null }; rememberLastSkillUse(side, skill); if (game.actionBanner) game.actionBanner.status = game.copySkillPrompt ? 'コピー技を選択中' : '手動処理待ち'; waiting = false; render(); persist(); return; }
+  if (manual) { if (h.exceedRejectTurn === game.turn && game.manualPending) game.manualPending.exceedRepeat = { skillIndex: index, targetUid: target?.uid || null }; rememberLastSkillUse(side, skill); if (game.actionBanner) game.actionBanner.status = game.copySkillPrompt ? 'コピー技を選択中' : game.choiceSkillPrompt ? '効果を選択中' : '手動処理待ち'; waiting = false; render(); persist(); return; }
   } catch (e) { console.error(e); log('効果処理にエラーが発生：' + e.message) }
   if (typeof sourceAfterSkill === 'function') sourceAfterSkill(h);
   rememberLastSkillUse(side, skill); if (game.actionBanner?.actorUid === h.uid) { game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 6).reverse(); render(); persist(); await pause(ACTION_RESULT_DELAY_MS) } waiting = false; endAction(h)
@@ -861,8 +904,16 @@ function canAttack(h) { return !!h && h.hp > 0 }
 async function skillEffect(h, i, t) {
   let s = ownerOf(h), f = field(s), en = field(1 - s), id = baseCardId(h), shot = async (p, bonus = 0) => { if (t && t.hp > 0) await doHit(h, t, p, bonus, HERO_MAP[id].skills[i].name) };
   const originalSkillCount = HERO_MAP[h.id]?.skills?.length || 0, copied = i >= originalSkillCount ? h.copiedSkills?.[i - originalSkillCount] : null;
-  if (copied) return await executeOfficialSkill(h, i, t, { ...copied.skill, copiedFrom: copied.sourceName });
-  if (id <= 99) return await executeImportedSkill(h, i, t);
+  if (copied?.momoExtra) {
+    const src = copied.sourceId, si = copied.skillIndex ?? 0;
+    if (src >= 1100 && src <= 1135 && typeof enemy1100SkillEffect === 'function') return await enemy1100SkillEffect(h, si, t, src);
+    if (src >= 1200 && src <= 1235 && typeof challenge2SkillEffect === 'function') return await challenge2SkillEffect(h, si, t, src);
+    if (src >= 1000 && src <= 1035 && typeof restoredSkillEffect === 'function') return await restoredSkillEffect(h, si, t, src);
+    if (HERO_MAP[src]?.userAdded) return await executeImportedSkill(h, si, t, src);
+    return await executeOfficialSkill(h, si, t, { ...copied.skill, copiedFrom: copied.sourceName, sourceId: src, skillIndex: si, momoExtra: true });
+  }
+  if (copied) return await executeOfficialSkill(h, i, t, { ...copied.skill, copiedFrom: copied.sourceName, sourceId: copied.sourceId, skillIndex: copied.skillIndex });
+  if (id <= 101) return await executeImportedSkill(h, i, t);
   if (id >= 1100 && id <= 1135 && typeof enemy1100SkillEffect === 'function') return await enemy1100SkillEffect(h,i,t);
   if (id >= 1200 && id <= 1235 && typeof challenge2SkillEffect === 'function') return await challenge2SkillEffect(h,i,t);
   if (typeof restoredSkillEffect === 'function' && typeof RESTORED_IDS !== 'undefined' && RESTORED_IDS.has(id)) return await restoredSkillEffect(h, i, t);
@@ -908,7 +959,7 @@ async function skillEffect(h, i, t) {
   }
 }
 
-// 公式No.1〜99の効果はカード本文を優先して処理する。曖昧な選択・コピー・巻き戻しは手動裁定へ送る。
+// 公式No.1〜101の効果はカード本文を優先して処理する。曖昧な選択・コピー・巻き戻しは手動裁定へ送る。
 function kanaCount(value) { const hira = String(value || '').replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60)); return (hira.match(/[ぁ-ゖー]/g) || []).length }
 function traitNameOf(h) { return h?.copiedTraitName || HERO_MAP[h?.id]?.traitName || '' }
 function traitTextOf(h) { return h?.copiedTraitText || HERO_MAP[h?.id]?.trait || '' }
@@ -977,7 +1028,7 @@ function officialTraitTurnStart() {
 function officialTraitAtAction(h) { if (!h || h.hp <= 0 || h.variableBanTrait) return; const tn = traitNameOf(h); if (tn === 'ラッキー！') { const pool = field(1 - ownerOf(h)); if (pool.length) { const t = pool[rand(pool.length)]; directDamage(h, t, 10, `とくせい：${h.name}「ラッキー！」`, false) } } }
 function isAttackSkill(skill) { const d = String(skill?.desc || ''); return /\d+\s*ダメージ|\]ダメージ|を敵に与える|HP\s*[-−]\s*\d+|攻撃のダメージ|確定\d+ダメージ/.test(d) || ['damage', 'true_damage'].includes(skill?.effect?.type) }
 function skillTargetType(h, skill, index = 0) {
-  const d = String(skill?.desc || ''), name = String(skill?.name || ''); if (name === 'みがわり') return 'self'; if (!skill?.copiedFrom && baseCardId(h) >= 1000 && TARG[baseCardId(h)]?.[index]) return TARG[baseCardId(h)][index];
+  const d = String(skill?.desc || ''), name = String(skill?.name || ''); if (name === 'みがわり') return 'self'; if (name === 'ねむりのもり' || name === 'うたたね') return 'none'; if (name === 'おとめのいのり' || name === 'ながいはり') return 'enemy'; if (skill?.sourceId && TARG[skill.sourceId]?.[skill.skillIndex ?? 0]) return TARG[skill.sourceId][skill.skillIndex ?? 0]; if (!skill?.copiedFrom && baseCardId(h) >= 1000 && TARG[baseCardId(h)]?.[index]) return TARG[baseCardId(h)][index];
   if (name === 'なかよくなる') return 'none';
   if (/フィールドにいるキャラクターの中から誰か一人|フィールドにいるキャラクターの中から一人/.test(d)) return 'any';
   if (/敵全体|敵全員|敵のキャラクター全員|フィールド上の敵全員|すべての敵|全ての敵|フィールド上の全て|フィールド上のすべて|味方全員|味方全て|味方キャラクター全員|味方のキャラクター全員|フィールドに出ている味方キャラクター全員|すべての仲間|全ての仲間|両軍全員/.test(d)) return 'none';
@@ -989,10 +1040,10 @@ function skillTargetType(h, skill, index = 0) {
   return skill?.target || 'enemy'
 }
 function officialSkillNeedsManual(skill) { const d = String(skill?.desc || ''); return /コピー|使えるようになる|同じとくせい|同じ技|状態を.{0,8}戻す|前ターン終了時|好きなステータス|どちらか|いずれかを選択|選択する|入れ替え|手順\d+|相手プレイヤーに宣言|発動するか選択|そのうち\d+枚|確率|%|サイコロ|方位磁針|ふなよい/.test(d) }
-function canAutoResolveOfficialSkill(skill) { const d = String(skill?.desc || ''), n = String(skill?.name || ''); if (n === 'みがわり' || n === 'たかいたか～い') return true; if (officialSkillNeedsManual(skill)) return false; return /\d+\s*ダメージ|HP\s*[+＋−-]\s*\d+|HPを.{0,12}回復|最大値の半分まで回復|(?:こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*[+＋−-]\s*\d+|(?:やけど|どく|ねむり|こんらん|みりょう)】?(?:状態|にする|を付与)|状態異常を\d*つ?解除|山札から.{0,12}枚|カードを\d+枚引く|攻撃できなく|行動できなく|攻撃を受けない|次に受ける攻撃.{0,10}(?:防ぐ|無効)|ベンチに戻る|ベンチに戻す|最大HP\s*[+＋−-]\s*\d+|ダメージ.{0,8}[+＋−-]\s*\d+/.test(d) }
-function canAiUseSkill(h, skill, index) { if (h.id <= 99) return canAutoResolveOfficialSkill(skill); if (typeof RESTORED_IDS !== 'undefined' && RESTORED_IDS.has(baseCardId(h)) && index === 0) return true; return !!TARG[baseCardId(h)] || skill?.effect?.type !== 'manual' }
+function canAutoResolveOfficialSkill(skill) { const d = String(skill?.desc || ''), n = String(skill?.name || ''); if (n === 'みがわり' || n === 'たかいたか～い' || n === 'ながいはり' || n === 'うたたね' || n === 'ねむりのもり' || n === 'おとめのいのり') return true; if (officialSkillNeedsManual(skill)) return false; return /\d+\s*ダメージ|HP\s*[+＋−-]\s*\d+|HPを.{0,12}回復|最大値の半分まで回復|(?:こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*[+＋−-]\s*\d+|(?:やけど|どく|ねむり|こんらん|みりょう)】?(?:状態|にする|を付与)|状態異常を\d*つ?解除|山札から.{0,12}枚|カードを\d+枚引く|攻撃できなく|行動できなく|攻撃を受けない|次に受ける攻撃.{0,10}(?:防ぐ|無効)|ベンチに戻る|ベンチに戻す|最大HP\s*[+＋−-]\s*\d+|ダメージ.{0,8}[+＋−-]\s*\d+/.test(d) }
+function canAiUseSkill(h, skill, index) { if (skill?.momoExtra) return skill.sourceId <= 101 ? canAutoResolveOfficialSkill(skill) : true; if (h.id <= 101) return canAutoResolveOfficialSkill(skill); if (typeof RESTORED_IDS !== 'undefined' && RESTORED_IDS.has(baseCardId(h)) && index === 0) return true; return !!TARG[baseCardId(h)] || skill?.effect?.type !== 'manual' }
 async function executeOfficialSkill(h, index, target, copiedSkill = null) {
-  const sk = copiedSkill || HERO_MAP[h.id].skills[index], d = String(sk.desc || ''), side = ownerOf(h), tn = traitNameOf(target), id = baseCardId(h);
+  const sk = copiedSkill || HERO_MAP[h.id].skills[index], d = String(sk.desc || ''), side = ownerOf(h), tn = traitNameOf(target), id = copiedSkill?.sourceId ?? baseCardId(h);
   if (sk.name === 'だいこんせん') {
     log(`${h.name}「だいこんせん」：両軍のフィールド全員が、敵からランダムに選んだ1人へ通常攻撃`);
     const attackers = [...field(0), ...field(1)];
@@ -1016,9 +1067,49 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
     const amount = Number(d.match(/2ターン後に敵全体に\s*(\d+)\s*ダメージ/)[1]);
     scheduleDelayedEffect({ kind: 'blast', side, sourceUid: h.uid, skillName: sk.name, amount, burnChance: id === 73 ? .3 : 0 }); return false;
   }
+  if (sk.name === 'ながいはり') {
+    if (!target || target.hp <= 0) { log('ながいはり：対象がいないため不発'); return false }
+    // 発動回数はバトル中の累計発動回数（この発動を含む）。1回目30%、以降+10%ずつ、上限100%。
+    h.nagaihariUses = Number(h.nagaihariUses || 0) + 1;
+    const rate = Math.min(100, 30 + (h.nagaihariUses - 1) * 10);
+    log(`${h.name}「ながいはり」：${h.nagaihariUses}回目の発動、攻撃1回ごとの成功率${rate}%`);
+    for (let n = 1; n <= 10; n++) {
+      if (target.hp <= 0 || game.phase === 'ended') { log(`ながいはり：対象が倒れたため${n - 1}回攻撃で終了`); break }
+      const hitOk = roll(rate / 100);
+      log(`ながいはり ${n}回目の判定 成功率${rate}% → ${hitOk ? '成功' : '失敗'}`);
+      if (!hitOk) { log(`ながいはり：判定に失敗し、${n - 1}回攻撃で発動終了`); break }
+      await damage(h, target, 30, 0, { name: `ながいはり ${n}回目` });
+      if (n === 10) log('ながいはり：10回攻撃したため発動終了');
+    }
+    return false;
+  }
+  if (sk.name === 'うたたね') {
+    let got = 0;
+    for (let n = 0; n < 2; n++) if (searchDeck(side, c => /^[123]MP$/.test(c))) got++;
+    log(`${h.name}「うたたね」：山札からMPカードを${got}枚引いた${got < 2 ? '（山札にMPカードが不足）' : ''}`);
+    return false;
+  }
+  if (sk.name === 'ねむりのもり') {
+    const all = [...field(0), ...field(1)];
+    withDebuffEvent(() => { for (const x of all) ailment(x, 'sleep') });
+    log(`${h.name}「ねむりのもり」：フィールド上の全キャラクター（${all.map(x => x.name).join('、')}）をねむりにした`);
+    return false;
+  }
+  if (sk.name === 'おとめのいのり') {
+    if (!target || target.hp <= 0) { log('おとめのいのり：対象がいないため不発'); return false }
+    const aiControlled = game.mode === 'ai' && side === 1;
+    if (aiControlled) {
+      const choice = !target.acted && target.hp > 40 ? 2 : !(target.charmSources || []).includes(h.uid) ? 0 : 1;
+      applyOtomeChoice(h, target, choice);
+      return false;
+    }
+    game.choiceSkillPrompt = { actorUid: h.uid, targetUid: target.uid, skillName: sk.name, repeatLeft: h.exceedRejectTurn === game.turn ? 1 : 0 };
+    log(`${h.name}「おとめのいのり」：${target.name}への効果を選んでください`);
+    return true;
+  }
   if (sk.name === 'なかよくなる') {
     const existing = h.copiedSkills || [];
-    if (existing.length >= 2) { log(`${h.name}「なかよくなる」：コピーできる技はすでに2つあります`); return false }
+    if (existing.filter(x => !x.momoExtra).length >= 2) { log(`${h.name}「なかよくなる」：コピーできる技はすでに2つあります`); return false }
     const candidates = field(1 - side).filter(enemy => !/コピーすることができない/.test(traitTextOf(enemy))).flatMap(enemy => (HERO_MAP[enemy.id]?.skills || []).map((skill, skillIndex) => ({ sourceUid: enemy.uid, sourceId: enemy.id, sourceName: enemy.name, skillIndex, skill: JSON.parse(JSON.stringify(skill)) })));
     if (!candidates.length) { log(`${h.name}「なかよくなる」：コピーできる敵の技がありません`); return false }
     game.copySkillPrompt = { actorUid: h.uid, candidates };
@@ -1053,14 +1144,36 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
   log(`公式カード効果を処理：${h.name}「${sk.name}」`); return false
 }
 
+function applyOtomeChoice(h, target, choice) {
+  if (!h || !target || target.hp <= 0) return;
+  if (choice === 0) { withDebuffEvent(() => ailment(target, 'charm', h.uid)); log(`おとめのいのり：${target.name}を${h.name}に対するみりょうにした`); }
+  else if (choice === 1) { withDebuffEvent(() => ailment(target, 'confusion')); log(`おとめのいのり：${target.name}をこんらんにした`); }
+  else { target.skipNextAction = Math.max(target.skipNextAction || 0, 1); log(`おとめのいのり：${target.name}は次の行動を行えない`); }
+}
+async function finishChoiceSkillPrompt(choice) {
+  const prompt = game?.choiceSkillPrompt; if (!prompt) return;
+  const actor = game.players.flatMap(p => p.team).find(h => h.uid === prompt.actorUid);
+  const target = game.players.flatMap(p => p.team).find(h => h.uid === prompt.targetUid);
+  game.choiceSkillPrompt = null;
+  if (!actor) { render(); persist(); return }
+  if (target && target.hp > 0 && [0, 1, 2].includes(choice)) applyOtomeChoice(actor, target, choice);
+  else log(`おとめのいのり：対象が効果を受けられないため不発`);
+  if (prompt.repeatLeft > 0 && target && target.hp > 0 && game.phase === 'acting') {
+    game.choiceSkillPrompt = { actorUid: actor.uid, targetUid: target.uid, skillName: prompt.skillName, repeatLeft: prompt.repeatLeft - 1 };
+    log('超排撃（リジェクト）：「おとめのいのり」の効果を2回目として解決。もう一度選んでください');
+    render(); persist(); return;
+  }
+  if (game.actionBanner) { game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 6).reverse() }
+  render(); persist(); await pause(ACTION_RESULT_DELAY_MS); if (game?.phase === 'acting') endAction(actor);
+}
 async function finishCopySkillPrompt(candidateIndex = null) {
   const prompt = game?.copySkillPrompt; if (!prompt) return;
   const actor = game.players.flatMap(p => p.team).find(h => h.uid === prompt.actorUid);
   if (!actor) { game.copySkillPrompt = null; render(); persist(); return }
   const candidate = Number.isInteger(candidateIndex) ? prompt.candidates[candidateIndex] : null;
-  if (candidate && (actor.copiedSkills || []).length < 2) {
+  if (candidate && (actor.copiedSkills || []).filter(x => !x.momoExtra).length < 2) {
     actor.copiedSkills = actor.copiedSkills || [];
-    actor.copiedSkills.push({ sourceId: candidate.sourceId, sourceName: candidate.sourceName, skill: candidate.skill });
+    actor.copiedSkills.push({ sourceId: candidate.sourceId, sourceName: candidate.sourceName, skillIndex: candidate.skillIndex, skill: candidate.skill });
     log(`${actor.name}が${candidate.sourceName}「${candidate.skill.name}」をコピー。以後、元のコストで使用できます`);
   } else log(`${actor.name}はコピーを見送った`);
   game.copySkillPrompt = null;
@@ -1070,9 +1183,9 @@ async function finishCopySkillPrompt(candidateIndex = null) {
 
 // 追加カードは、カード入力画面で指定した自動処理だけを実行する。
 // 複雑な能力は必ず手動裁定に移行し、無言で無効化しない。
-async function executeImportedSkill(h, i, t) {
-  let sk = HERO_MAP[h.id].skills[i], effect = sk.effect || { type: 'manual', value: 0 }; let amount = Math.max(0, Math.floor(Number(effect.value) || 0)); let s = ownerOf(h);
-  if (h.id <= 99) return await executeOfficialSkill(h, i, t);
+async function executeImportedSkill(h, i, t, sourceId = null) {
+  let sk = HERO_MAP[sourceId ?? h.id].skills[i], effect = sk.effect || { type: 'manual', value: 0 }; let amount = Math.max(0, Math.floor(Number(effect.value) || 0)); let s = ownerOf(h);
+  if (sourceId === null && h.id <= 101) return await executeOfficialSkill(h, i, t);
   if (effect.type === 'manual') { game.manualPending = { actorUid: h.uid, skillName: sk.name, description: sk.desc, targetUid: t?.uid || null, consumeAction: true }; log('手動裁定が必要：' + h.name + '「' + sk.name + '」'); return true }
   if (effect.type === 'draw') { draw(s, Math.max(1, amount)); return false }
   if (!t || t.hp <= 0) { log('この技の対象が存在しません'); return false }
@@ -1141,7 +1254,7 @@ async function resolveRiyohoCard(cardName, targetUid) {
   }
   log(`りようほう：${cardName}を使用（補助カードのターン制限には算入しない）`); if (game.actionBanner) game.actionBanner.resultLines = game.log.slice(0, 6).reverse(); persist(); render()
 }
-async function finishManual() { let p = game?.manualPending; if (!p) return; if (p.variableCard && !p.variableCardUsed) { alert('「りようほう」は手札からカードを1枚選んで使ってください。'); return } let h = game.players.flatMap(x => x.team).find(x => x.uid === p.actorUid); game.manualPending = null; log('手動裁定完了：' + (p.skillName || '効果処理')); if (game.actionBanner) { game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 6).reverse() }; if (p.deathTrigger) { render(); persist(); await pause(ACTION_RESULT_DELAY_MS); if (processDeathQueue()) return; if (!checkVictory() && game.phase === 'acting') nextActor(); render(); persist(); return } if (h && p.exceedRepeat) { const target = p.exceedRepeat.targetUid ? game.players.flatMap(x => x.team).find(x => x.uid === p.exceedRepeat.targetUid) : null; if (p.exceedRepeat.targetUid && (!target || target.hp <= 0 || !field(ownerOf(target)).some(x => x.uid === target.uid))) log('超排撃（リジェクト）：同じ対象が効果を受けられないため、2回目は不発'); else { log('超排撃（リジェクト）：手動処理した技の効果を2回目として解決'); waiting = true; const manual = await skillEffect(h, p.exceedRepeat.skillIndex, target); if (manual) { rememberLastSkillUse(ownerOf(h), HERO_MAP[h.id].skills[p.exceedRepeat.skillIndex]); if (game.actionBanner) game.actionBanner.status = '手動処理待ち'; waiting = false; render(); persist(); return; } } } if (h && p.consumeAction) { render(); persist(); waiting = true; await pause(ACTION_RESULT_DELAY_MS); waiting = false; endAction(h) } else if (game.pendingDeathTraits?.length) processDeathQueue(); else { checkVictory(); render(); persist() } }
+async function finishManual() { let p = game?.manualPending; if (!p) return; if (p.variableCard && !p.variableCardUsed) { alert('「りようほう」は手札からカードを1枚選んで使ってください。'); return } let h = game.players.flatMap(x => x.team).find(x => x.uid === p.actorUid); game.manualPending = null; log('手動裁定完了：' + (p.skillName || '効果処理')); if (game.actionBanner) { game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 6).reverse() }; if (p.deathTrigger) { render(); persist(); await pause(ACTION_RESULT_DELAY_MS); if (processDeathQueue()) return; if (!checkVictory() && game.phase === 'acting') nextActor(); render(); persist(); return } if (h && p.exceedRepeat) { const target = p.exceedRepeat.targetUid ? game.players.flatMap(x => x.team).find(x => x.uid === p.exceedRepeat.targetUid) : null; if (p.exceedRepeat.targetUid && (!target || target.hp <= 0 || !field(ownerOf(target)).some(x => x.uid === target.uid))) log('超排撃（リジェクト）：同じ対象が効果を受けられないため、2回目は不発'); else { log('超排撃（リジェクト）：手動処理した技の効果を2回目として解決'); waiting = true; const manual = await skillEffect(h, p.exceedRepeat.skillIndex, target); if (manual) { rememberLastSkillUse(ownerOf(h), battleSkill(h, p.exceedRepeat.skillIndex) || { name: p.skillName, special: [] }); if (game.actionBanner) game.actionBanner.status = '手動処理待ち'; waiting = false; render(); persist(); return; } } } if (h && p.consumeAction) { render(); persist(); waiting = true; await pause(ACTION_RESULT_DELAY_MS); waiting = false; endAction(h) } else if (game.pendingDeathTraits?.length) processDeathQueue(); else { checkVictory(); render(); persist() } }
 
 function startAssist(side, name, target) {
   const declaration = game?.supportPrompt;
@@ -1156,12 +1269,12 @@ function targetOfAssist(name) { return ['いずみのみず', 'にがいお茶',
 // チャレンジ編成は通常対戦の青チーム編成とは完全に独立し、Lv.1/Lv.2別に保持する。
 // 保存形式: challengePicks: { 1: [6人], 2: [6人] }（旧形式の配列は ui.js の
 // ensureChallengeFormationState がレベル別へ移行する）。
-function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: config.challengePicks && typeof config.challengePicks === 'object' && !Array.isArray(config.challengePicks) ? { 1: Array.isArray(config.challengePicks[1]) ? config.challengePicks[1].slice() : null, 2: Array.isArray(config.challengePicks[2]) ? config.challengePicks[2].slice() : null } : Array.isArray(config.challengePicks) ? config.challengePicks.slice() : null })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
+function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official', momoBuilds: [0, 1].map(s => cleanMomoBuild(config.momoBuilds?.[s])), challengePicks: config.challengePicks && typeof config.challengePicks === 'object' && !Array.isArray(config.challengePicks) ? { 1: Array.isArray(config.challengePicks[1]) ? config.challengePicks[1].slice() : null, 2: Array.isArray(config.challengePicks[2]) ? config.challengePicks[2].slice() : null } : Array.isArray(config.challengePicks) ? config.challengePicks.slice() : null })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
 function persist() { if (!game) return; try { localStorage.setItem(LSKEY, JSON.stringify(game)) } catch (e) { } }
 function restore() {
   try {
     let c = JSON.parse(localStorage.getItem('tcg_vivid_config') || 'null');
-    if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official', challengePicks: Array.isArray(c.challengePicks) && c.challengePicks.every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks.slice() : c.challengePicks && typeof c.challengePicks === 'object' ? { 1: Array.isArray(c.challengePicks[1]) && c.challengePicks[1].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[1].slice() : null, 2: Array.isArray(c.challengePicks[2]) && c.challengePicks[2].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[2].slice() : null } : null };
+    if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official', momoBuilds: [0, 1].map(s => cleanMomoBuild(Array.isArray(c.momoBuilds) ? c.momoBuilds[s] : null)), challengePicks: Array.isArray(c.challengePicks) && c.challengePicks.every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks.slice() : c.challengePicks && typeof c.challengePicks === 'object' ? { 1: Array.isArray(c.challengePicks[1]) && c.challengePicks[1].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[1].slice() : null, 2: Array.isArray(c.challengePicks[2]) && c.challengePicks[2].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[2].slice() : null } : null };
     let saved = JSON.parse(localStorage.getItem(LSKEY) || 'null');
     if (saved?.players?.length === 2 && ['select', 'acting', 'handoff', 'ended'].includes(saved.phase)) {
       game = saved;

@@ -8,41 +8,61 @@ const TOWER_REWARD_WIN = 5;        // 初回勝利（フロンティア突破）
 const TOWER_REWARD_CYCLE_BONUS = 10; // 周回クリアボーナス
 const TOWER_REWARD_DEFEAT_CAP = 3; // 敗北時: 倒した敵1体につき1pt、上限3pt
 const TOWER_HABS_PER_POINT = { H: 2, A: 1, B: 1, S: 1 }; // 1ptあたりの上昇量（編成全員）
-// 敵スケーリング（2026-12-14 再較正: 攻撃不可修正後の現行エンジン、決勝N=2,000/周。
-// 均衡配分成長・制限解除/節目報酬/周内pt未算入で10周目まで勝率帯を維持する形。
-// 詳細: tcg-opt/tower-recalib/*.md）。s = 周-1。hpFactorはLv.2倍率への乗算係数。
-const TOWER_COMBO_TABLE = [ // [HP合計倍率(×0.8込み), A加算, B加算] 周1〜10
+// 敵スケーリング（2026-12-14 再較正＋2026-12-15 11〜15周実測較正・V字/戦闘長平準化:
+// 現行エンジン、決勝N=2,000/周。均衡配分成長・制限解除/節目報酬/周内pt未算入で
+// 15周目まで勝率帯を維持する形。詳細: tcg-opt/tower-recalib/*-1115.md）。
+// s = 周-1。hpFactorはLv.2倍率への乗算係数。
+const TOWER_COMBO_TABLE = [ // [HP合計倍率(×0.8込み), A加算, B加算] 周1〜15
   [0.8, 0, 0], [0.89, 2, 1], [1.1907, 18, 11], [1.3812, 34, 19], [1.69, 56, 30],
   [1.9, 67, 35], [2.2, 81, 42], [2.37, 93, 48], [2.45, 98, 50], [2.81, 115, 58],
+  [2.85, 126, 63], [3.28, 145, 68], [3.68, 151, 73], [3.78, 159, 78], [4.46, 176, 83],
 ];
 function towerScalingFor(formation, s) {
   switch (formation) {
-    case 'burn': { // HP段倍率 1.20,1.20,1.16,1.16,1.10,1.10,1.075…
+    case 'burn': { // HP段倍率 1.20,1.20,1.16,1.16,1.10,1.10,1.03…（7段目以降は戦闘長平準化で逓減）
       const rates = [1.2, 1.2, 1.16, 1.16, 1.1, 1.1];
       let hp = 1;
-      for (let i = 0; i < s; i++) hp *= rates[i] || 1.075;
+      for (let i = 0; i < s; i++) hp *= rates[i] || 1.03;
       const extra = Math.max(0, s - 2);
-      return { hpFactor: hp, attack: 10 * s + extra, defense: 8 * s + extra, speed: 6 * s + extra };
+      const aExtra = Math.max(0, s - 6) + (s >= 10 ? 6 : 0); // 8周目から+1/段、11周目から一律+6
+      return { hpFactor: hp, attack: 10 * s + extra + aExtra, defense: 8 * s + extra, speed: 6 * s + extra };
     }
-    case 'status':
-      return { hpFactor: Math.pow(1.28, Math.min(s, 2)) * Math.pow(1.17, Math.max(0, s - 2)), attack: 7 * s, defense: 6 * s, speed: 3 * s };
+    case 'status': { // 8周以降HP逓減（実効×1.053/周）＋敵A段階上乗せで戦闘長平準化
+      const hpFactor = Math.pow(1.28, Math.min(s, 2))
+        * Math.pow(1.17, Math.max(0, s - 2))
+        * Math.pow(0.90, Math.max(0, s - 6));
+      const attack = 7 * s
+        + Math.min(30, 10 * Math.max(0, s - 6))
+        + Math.min(30, 5 * Math.max(0, s - 9))
+        + 3 * Math.max(0, s - 15);
+      return { hpFactor, attack, defense: 6 * s, speed: 3 * s };
+    }
     case 'combo': {
       if (s < TOWER_COMBO_TABLE.length) {
         const [total, a, b] = TOWER_COMBO_TABLE[s];
         return { hpFactor: total / 0.8, attack: a, defense: b, speed: 2 * s };
       }
-      const over = s - 9; // 11周目以降の暫定外挿（未測定）
-      return { hpFactor: (2.81 / 0.8) * Math.pow(1.08, over), attack: 115 + 11 * over, defense: 58 + 5 * over, speed: 2 * s };
+      const over = s - 14; // 16周目以降の暫定外挿（実測では16周で崩壊。要再較正）
+      return { hpFactor: (4.46 / 0.8) * Math.pow(1.08, over), attack: 176 + 11 * over, defense: 83 + 5 * over, speed: 2 * s };
     }
     case 'spread':
       if (s <= 4) return { hpFactor: Math.pow(1.15, s), attack: 3 * s + 2 * s * (s - 1), defense: 2 * s, speed: s };
-      return { hpFactor: Math.pow(1.15, 4) * Math.pow(1.06, s - 4), attack: 36 + 11 * (s - 4), defense: 2 * s, speed: s };
+      if (s <= 10) return { hpFactor: Math.pow(1.15, 4) * Math.pow(1.06, s - 4), attack: 36 + 11 * (s - 4), defense: 2 * s, speed: s };
+      // 12周目に小段差＋以降HP×1.07/A+12/B+3/S+1（易化ドリフト是正）
+      return { hpFactor: Math.pow(1.15, 4) * Math.pow(1.06, 7) * 1.04 * Math.pow(1.07, s - 11), attack: 12 * s - 14, defense: 3 * s - 6, speed: s + 2 };
     case 'mag':
+      if (s === 2) return { hpFactor: 1, attack: 1, defense: 1, speed: 0 }; // 3周目の谷を易化のみで埋めるV字平準化
       if (s <= 4) return { hpFactor: Math.pow(1.02, s), attack: 2 * s, defense: 2 * s, speed: s };
-      return { hpFactor: Math.pow(1.02, 4) * Math.pow(1.12, s - 4), attack: 8 + 5 * (s - 4), defense: 8 + 5 * (s - 4), speed: 4 + 2 * (s - 4) };
+      if (s <= 17) return { hpFactor: Math.pow(1.02, 4) * Math.pow(1.12, s - 4), attack: 8 + 5 * (s - 4), defense: 8 + 5 * (s - 4), speed: 4 + 2 * (s - 4) };
+      // 19周目以降はHP率・A/B増分を逓減（20周の壁を先送り、射程22周）
+      return { hpFactor: Math.pow(1.02, 4) * Math.pow(1.12, 13) * Math.pow(1.06, s - 17), attack: 73 + 4 * (s - 17), defense: 73 + 4 * (s - 17), speed: 30 + 2 * (s - 17) };
     case 'counter':
     default:
-      return { hpFactor: Math.pow(1.27, Math.min(s, 3)) * (s >= 4 ? 1.15 : 1) * Math.pow(1.14, Math.max(0, s - 5)), attack: 8 * s, defense: 6 * s, speed: 4 * s };
+      // 10→11周のHP増分率のみ×1.14→×1.04（11周の谷を易化で埋める）
+      return { hpFactor: Math.pow(1.27, Math.min(s, 3)) * (s >= 4 ? 1.15 : 1)
+          * Math.pow(1.14, Math.max(0, Math.min(s, 9) - 5))
+          * (s >= 10 ? 1.04 * Math.pow(1.14, s - 10) : 1),
+        attack: 8 * s, defense: 6 * s, speed: 4 * s };
   }
 }
 const TOWER_STAGE_LABELS = ['反撃', '燃焼', '状態異常', '連撃', '拡散', '磁気'];
@@ -235,7 +255,7 @@ function towerRestrictionViolation(ids, clearedCycles = ensureTowerState().clear
   return null;
 }
 function towerPool(clearedCycles = ensureTowerState().clearedCycles) {
-  return CARD_DATA.filter(c => c.userAdded || (c.id >= 1 && c.id <= 99) || (c.id >= 1000 && c.id <= 1035) || isInitialTierId(c.id) || (clearedCycles >= 2 && isEnhancedTierId(c.id)));
+  return CARD_DATA.filter(c => c.userAdded || (c.id >= 1 && c.id <= 101) || (c.id >= 1000 && c.id <= 1035) || isInitialTierId(c.id) || (clearedCycles >= 2 && isEnhancedTierId(c.id)));
 }
 function towerFormationIds(stage) {
   const state = ensureTowerState();
@@ -474,7 +494,7 @@ function renderTowerFormationPanel(state) {
   const deckLabel = stageDecks
     ? `無限塔デッキ（${TOWER_STAGE_LABELS[stage]}ステージ）: ${state.decksByStage[stage] ? 'ステージ専用60枚デッキ' : customDeck ? '共通60枚デッキ' : '編成からの自動作成'}`
     : `無限塔専用デッキ: ${customDeck ? 'カスタム60枚デッキ' : '編成からの自動作成'}`;
-  return `<section class="panel"><div class="section-top"><div><p class="eyebrow">YOUR FORMATION</p><h2>挑戦する自分の編成（無限塔専用${stageFormations || stageDecks ? `・${TOWER_STAGE_LABELS[stage]}ステージ` : ''}）</h2></div><div class="challenge-formation-actions"><button class="small-outline" data-act="towerBuilderOpen" data-stage="${stage}">編成を変更</button>${stageFormations ? `<button class="small-outline" data-act="towerFormationCopyAll" data-stage="${stage}">この編成を全ステージへコピー</button>` : ''}<button class="small-outline" data-act="towerDeckOpen" data-stage="${stage}">デッキを編成</button></div></div>${stageTabs}<div class="roster-preview">${ids.map(id => `<span class="roster-mini" data-act="detail" data-id="${id}">${aceUnlocked && state.aceId === id ? '★' : ''}${escapeHTML(HERO_MAP[id]?.name || `No.${id}`)}</span>`).join('')}</div>${aceControls}<p class="muted">${message}</p><p class="muted">${deckLabel}（敵側は自動作成です）。${state.clearedCycles >= 12 ? '塔デッキはMP単調制約なし・まほうの甲冑2枚まで（12周報酬）。' : ''}</p></section>`;
+  return `<section class="panel"><div class="section-top"><div><p class="eyebrow">YOUR FORMATION</p><h2>挑戦する自分の編成（無限塔専用${stageFormations || stageDecks ? `・${TOWER_STAGE_LABELS[stage]}ステージ` : ''}）</h2></div><div class="challenge-formation-actions"><button class="small-outline" data-act="towerBuilderOpen" data-stage="${stage}">編成を変更</button>${stageFormations ? `<button class="small-outline" data-act="towerFormationCopyAll" data-stage="${stage}">この編成を全ステージへコピー</button>` : ''}<button class="small-outline" data-act="towerDeckOpen" data-stage="${stage}">デッキを編成</button></div></div>${stageTabs}<div class="roster-preview">${ids.map(id => `<span class="roster-mini" data-act="detail" data-id="${id}">${aceUnlocked && state.aceId === id ? '★' : ''}${escapeHTML(HERO_MAP[id]?.name || `No.${id}`)}</span>`).join('')}</div>${aceControls}${typeof momoBuildButton === 'function' ? momoBuildButton(0, ids) : ''}<p class="muted">${message}</p><p class="muted">${deckLabel}（敵側は自動作成です）。${state.clearedCycles >= 12 ? '塔デッキはMP単調制約なし・まほうの甲冑2枚まで（12周報酬）。' : ''}</p></section>`;
 }
 function renderTowerChoicePanel(state) {
   const pending = towerPendingChoices(state);
@@ -522,11 +542,11 @@ function renderTowerBuilder() {
   if (!towerDraft) return '';
   const state = ensureTowerState();
   const cleared = state.clearedCycles;
-  const inPool = c => towerPoolFilter === 'official' ? (!c.userAdded && c.id >= 1 && c.id <= 99) : towerPoolFilter === 'extra' ? (!c.userAdded && c.id >= 1000 && c.id <= 1035) : towerPoolFilter === 'initial' ? (!c.userAdded && isInitialTierId(c.id)) : towerPoolFilter === 'enhanced' ? (!c.userAdded && isEnhancedTierId(c.id)) : towerPoolFilter === 'added' ? !!c.userAdded : true;
+  const inPool = c => towerPoolFilter === 'official' ? (!c.userAdded && c.id >= 1 && c.id <= 101) : towerPoolFilter === 'extra' ? (!c.userAdded && c.id >= 1000 && c.id <= 1035) : towerPoolFilter === 'initial' ? (!c.userAdded && isInitialTierId(c.id)) : towerPoolFilter === 'enhanced' ? (!c.userAdded && isEnhancedTierId(c.id)) : towerPoolFilter === 'added' ? !!c.userAdded : true;
   const cards = towerPool(cleared).filter(c => inPool(c) && (!towerQuery || c.name.includes(towerQuery) || (c.role || '').includes(towerQuery) || (c.archetype || '').includes(towerQuery)));
   const hasAdded = CARD_DATA.some(c => c.userAdded);
   const violation = towerRestrictionViolation(towerDraft, cleared);
-  return `<div class="veil"><section class="modal roster-editor challenge-builder"><div class="modal-title"><div><p class="eyebrow">ENDLESS TOWER FORMATION</p><h2>無限塔編成${towerStageFormationsUnlocked(state) && Number.isInteger(towerDraftStage) ? `（${TOWER_STAGE_LABELS[towerDraftStage]}ステージ用）` : ''}</h2></div><button class="close-btn" data-act="towerBuilderCancel" aria-label="キャンセル">×</button></div><p class="muted">公式ロスター（No.1〜99）、1000番台（調整版）、1100番台（初期版）${cleared >= 2 ? '、1200番台（強化版）' : ''}${hasAdded ? '、追加登録カード' : ''}から6人選択します。残り <b>${6 - towerDraft.length}</b> 人。現在の制限: ${towerRestrictionSummary(cleared)}。${towerNextUnlockText(cleared)}。</p><p class="muted challenge-violation" ${violation ? '' : 'hidden'}>${violation ? escapeHTML(violation) : ''}</p><div class="challenge-selected">${towerSelectedChips()}</div><div class="roster-filters"><input id="towerSearch" data-act="towerSearch" placeholder="キャラクターを検索" value="${escapeHTML(towerQuery)}"><select id="towerFilter" data-act="towerFilter"><option value="all" ${towerPoolFilter === 'all' ? 'selected' : ''}>すべて</option><option value="official" ${towerPoolFilter === 'official' ? 'selected' : ''}>公式ロスター</option><option value="extra" ${towerPoolFilter === 'extra' ? 'selected' : ''}>1000番台（調整版）</option><option value="initial" ${towerPoolFilter === 'initial' ? 'selected' : ''}>1100番台（初期版）</option>${cleared >= 2 ? `<option value="enhanced" ${towerPoolFilter === 'enhanced' ? 'selected' : ''}>1200番台（強化版）</option>` : `<option value="enhanced" disabled>1200番台（強化版）🔒 2周クリアで解放</option>`}${hasAdded ? `<option value="added" ${towerPoolFilter === 'added' ? 'selected' : ''}>追加登録カード</option>` : ''}</select></div><div class="roster-grid">${cards.map(c => { const checked = towerDraft.includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="towerToggle" data-id="${c.id}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }).join('') || '<p class="muted">該当するキャラクターがいません。</p>'}</div><div class="challenge-builder-actions"><button class="line-btn" data-act="towerBuilderCancel">キャンセル</button><button class="line-btn" data-act="towerDraftClear">全て外す</button><button class="primary-btn" data-act="towerBuilderConfirm" ${towerDraft.length !== 6 || violation ? 'disabled' : ''}>この編成を決定 (${towerDraft.length}/6)</button></div></section></div>`;
+  return `<div class="veil"><section class="modal roster-editor challenge-builder"><div class="modal-title"><div><p class="eyebrow">ENDLESS TOWER FORMATION</p><h2>無限塔編成${towerStageFormationsUnlocked(state) && Number.isInteger(towerDraftStage) ? `（${TOWER_STAGE_LABELS[towerDraftStage]}ステージ用）` : ''}</h2></div><button class="close-btn" data-act="towerBuilderCancel" aria-label="キャンセル">×</button></div><p class="muted">公式ロスター（No.1〜101）、1000番台（調整版）、1100番台（初期版）${cleared >= 2 ? '、1200番台（強化版）' : ''}${hasAdded ? '、追加登録カード' : ''}から6人選択します。残り <b>${6 - towerDraft.length}</b> 人。現在の制限: ${towerRestrictionSummary(cleared)}。${towerNextUnlockText(cleared)}。</p><p class="muted challenge-violation" ${violation ? '' : 'hidden'}>${violation ? escapeHTML(violation) : ''}</p><div class="challenge-selected">${towerSelectedChips()}</div>${typeof momoBuildButton === 'function' ? momoBuildButton(0, towerDraft) : ''}<div class="roster-filters"><input id="towerSearch" data-act="towerSearch" placeholder="キャラクターを検索" value="${escapeHTML(towerQuery)}"><select id="towerFilter" data-act="towerFilter"><option value="all" ${towerPoolFilter === 'all' ? 'selected' : ''}>すべて</option><option value="official" ${towerPoolFilter === 'official' ? 'selected' : ''}>公式ロスター</option><option value="extra" ${towerPoolFilter === 'extra' ? 'selected' : ''}>1000番台（調整版）</option><option value="initial" ${towerPoolFilter === 'initial' ? 'selected' : ''}>1100番台（初期版）</option>${cleared >= 2 ? `<option value="enhanced" ${towerPoolFilter === 'enhanced' ? 'selected' : ''}>1200番台（強化版）</option>` : `<option value="enhanced" disabled>1200番台（強化版）🔒 2周クリアで解放</option>`}${hasAdded ? `<option value="added" ${towerPoolFilter === 'added' ? 'selected' : ''}>追加登録カード</option>` : ''}</select></div><div class="roster-grid">${cards.map(c => { const checked = towerDraft.includes(c.id); return `<button class="roster-card ${checked ? 'checked' : ''}" data-act="towerToggle" data-id="${c.id}" type="button"><span class="roster-id">No.${c.id}</span><b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.archetype)}</small><span class="roster-check">${checked ? '✓' : '＋'}</span></button>` }).join('') || '<p class="muted">該当するキャラクターがいません。</p>'}</div><div class="challenge-builder-actions"><button class="line-btn" data-act="towerBuilderCancel">キャンセル</button><button class="line-btn" data-act="towerDraftClear">全て外す</button><button class="primary-btn" data-act="towerBuilderConfirm" ${towerDraft.length !== 6 || violation ? 'disabled' : ''}>この編成を決定 (${towerDraft.length}/6)</button></div></section></div>`;
 }
 function refreshTowerBuilderDom() {
   const modal = document.querySelector('.challenge-builder'); if (!modal || !towerDraft) return;

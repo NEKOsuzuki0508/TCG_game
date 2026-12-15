@@ -198,9 +198,9 @@ function sourceManualSkill(h, i, target) {
     log(`${h.name}「${sk.name}」：手動裁定をお願いします`);
     return true;
 }
-async function restoredSkillEffect(h, i, t) {
-    if (i !== 0) return sourceManualSkill(h, i, t);
-    const side = ownerOf(h), id = baseCardId(h), skill = HERO_MAP[id].skills[0], en = field(1 - side), team = teamAlive(side);
+async function restoredSkillEffect(h, i, t, sourceId = null) {
+    if (sourceId === null && i !== 0) return sourceManualSkill(h, i, t);
+    const side = ownerOf(h), id = sourceId ?? baseCardId(h), skill = HERO_MAP[id].skills[sourceId === null ? 0 : i], en = field(1 - side), team = teamAlive(side);
     const hit = async (p, b = 0, who = t, opts = {}) => who && who.hp > 0 ? damage(h, who, opts.trueOnly ? 0 : p, opts.trueOnly ? p + b : b, { name: skill.name, ...opts }) : 0;
     const trueHit = async (p, who = t) => hit(p, 0, who, { trueOnly: true });
     switch (id) {
@@ -478,10 +478,10 @@ function enemy1100Combustion(target) {
 function enemy1100EndRound() {
     for(let side=0;side<2;side++)if(enemy1100Has(side,1134)&&game.players[side].attacks>=3)game.players[side].enemy1100OlgaBoost=true;
 }
-async function enemy1100SkillEffect(h,i,t) {
-    const id=baseCardId(h),side=ownerOf(h),foes=field(1-side),allies=field(side);
-    const hit=async(target,power,bonus=0,opts={})=>{if(target&&target.hp>0)await damage(h,target,power,bonus,{name:HERO_MAP[h.id].skills[i].name,...opts});};
-    const fixed=(target,n,label)=>enemy1100True(h,target,n,label||HERO_MAP[h.id].skills[i].name);
+async function enemy1100SkillEffect(h,i,t,sourceId=null) {
+    const id=sourceId??baseCardId(h),side=ownerOf(h),foes=field(1-side),allies=field(side);
+    const hit=async(target,power,bonus=0,opts={})=>{if(target&&target.hp>0)await damage(h,target,power,bonus,{name:HERO_MAP[id].skills[i].name,...opts});};
+    const fixed=(target,n,label)=>enemy1100True(h,target,n,label||HERO_MAP[id].skills[i].name);
     const adj=target=>enemyAdjacent(target).slice();
     const weakenedTarget=target=>enemy1100Debilitated(target);
     switch(id){
