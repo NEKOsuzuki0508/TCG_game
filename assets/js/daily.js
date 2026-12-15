@@ -64,15 +64,15 @@ const DAILY_POOL_MEDIUM = [
   }
 ];
 const DAILY_POOL_CHALLENGE = [
-  { type: 'challengeWin', label: 'チャレンジ・無限塔で1回勝利する', goal: 1, progress: s => (s.challengeId && s.win ? 1 : 0) },
+  { type: 'challengeWin', label: 'チャレンジ・塔で1回勝利する', goal: 1, progress: s => (s.challengeId && s.win ? 1 : 0) },
   {
     type: 'formationWin', goal: 1, needsFormation: true,
-    label: m => `チャレンジ・無限塔で「${DAILY_FORMATION_LABELS[m.formation]}編成」に勝利する`,
+    label: m => `チャレンジ・塔で「${DAILY_FORMATION_LABELS[m.formation]}編成」に勝利する`,
     progress: s => 0, // 下の progressWithMission で判定する
-    progressWithMission: (s, m) => (s.challengeId && s.win && s.formation === m.formation ? 1 : 0)
+    progressWithMission: (s, m) => (s.challengeId && s.win && (s.formation === m.formation || (Array.isArray(s.formations) && s.formations.includes(m.formation))) ? 1 : 0)
   },
-  { type: 'challengeFastWin', label: 'チャレンジ・無限塔で12ターン以内に勝利する', goal: 1, progress: s => (s.challengeId && s.win && s.turn <= 12 ? 1 : 0) },
-  { type: 'challengeFlawlessWin', label: 'チャレンジ・無限塔で味方が誰も倒されずに勝利する', goal: 1, progress: s => (s.challengeId && s.win && s.allyDeaths === 0 ? 1 : 0) }
+  { type: 'challengeFastWin', label: 'チャレンジ・塔で12ターン以内に勝利する', goal: 1, progress: s => (s.challengeId && s.win && s.turn <= 12 ? 1 : 0) },
+  { type: 'challengeFlawlessWin', label: 'チャレンジ・塔で味方が誰も倒されずに勝利する', goal: 1, progress: s => (s.challengeId && s.win && s.allyDeaths === 0 ? 1 : 0) }
 ];
 
 function dailyMissionsFor(dateStr) {
@@ -149,7 +149,8 @@ function dailyOnBattleEnd(winner) {
     allyDeaths: game.players[0].team.filter(h => h.hp <= 0).length,
     teamIds: game.players[0].team.map(h => h.id),
     challengeId: game.challenge?.id || null,
-    formation: game.challenge?.formation || null
+    formation: game.challenge?.formation || null,
+    formations: Array.isArray(game.challenge?.formations) ? game.challenge.formations.slice() : null
   };
   const state = ensureDailyState();
   const titlesBefore = new Set(dailyEarnedTitles(state).map(t => t.name));
@@ -262,7 +263,7 @@ function dailyRemainingCount() {
 function renderDaily() {
   const state = ensureDailyState();
   const missions = dailyMissionsFor(state.date);
-  const slotLabels = ['軽いミッション', '中ミッション', 'チャレンジ・無限塔ミッション'];
+  const slotLabels = ['軽いミッション', '中ミッション', 'チャレンジ・塔ミッション'];
   const missionHtml = missions.map(m => {
     const progress = Math.min(m.goal, state.progress[m.id] || 0);
     const done = !!state.done[m.id];
@@ -282,7 +283,7 @@ function renderDaily() {
     return `<li class="${got ? 'daily-title-got' : 'daily-title-locked'}"><span class="tower-title">称号「${escapeHTML(t.name)}」</span><span>${t.kind} ${t.need}${t.unit}（現在 ${t.current}${t.unit}）${got ? '・獲得済み' : ''}</span></li>`;
   }).join('');
   const allDone = missions.every(m => state.done[m.id]);
-  return `<section class="pagehead"><p class="eyebrow">DAILY MISSIONS</p><h1>デイリーミッション <span>${escapeHTML(state.date)}</span></h1><p>日本時間の日付で決まる3件のミッションです。通常対戦・チャレンジ・無限塔のすべてで進められます（青チーム視点、2P対戦は青側のみ）。報酬は称号と記録のみで、育成やバランスには影響しません。日付が変わると新しいミッションになります。</p></section>
+  return `<section class="pagehead"><p class="eyebrow">DAILY MISSIONS</p><h1>デイリーミッション <span>${escapeHTML(state.date)}</span></h1><p>日本時間の日付で決まる3件のミッションです。通常対戦・チャレンジ・無限塔・変異塔のすべてで進められます（青チーム視点、2P対戦は青側のみ）。報酬は称号と記録のみで、育成やバランスには影響しません。日付が変わると新しいミッションになります。</p></section>
   ${allDone ? '<div class="notice" role="status">今日のミッションは全達成です。また明日どうぞ。</div>' : ''}
   <section class="daily-mission-list">${missionHtml}</section>
   <section class="panel"><div class="section-top"><div><p class="eyebrow">RECORD</p><h2>記録</h2></div></div>

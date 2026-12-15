@@ -1286,7 +1286,21 @@
     const registry = globalThis.__lv2EnemyAI || {};
     return registry[game.challenge.formation] || null;
   }
+  // 変異塔: lineupは混成用スコアラ、actionは行動キャラの出身編成ルーチンへ振り分ける。
+  function mutationRoutineFor(actor) {
+    if (!game || !game.challenge || game.challenge.id !== 'mutation' || !actor) return null;
+    if (typeof mutationAiMode !== 'undefined' && mutationAiMode === 'generic') return null;
+    const registry = globalThis.__lv2EnemyAI || {};
+    const origin = typeof mutationOriginOf === 'function' ? mutationOriginOf(actor.id) : null;
+    return origin ? registry[origin] || null : null;
+  }
   pickAiLineup = function (side) {
+    if (side === 1 && game && game.challenge && game.challenge.id === 'mutation' && typeof mutationLineup === 'function' && (typeof mutationAiMode === 'undefined' || mutationAiMode !== 'generic')) {
+      try {
+        const slots = mutationLineup(side);
+        if (Array.isArray(slots) && slots.filter(Boolean).length) return slots;
+      } catch (error) { console.warn('Mutation tower AI lineup failed; using generic AI', error); }
+    }
     const routine = side === 1 ? lv2Routine() : null;
     if (routine && typeof routine.lineup === 'function') {
       try {
@@ -1297,9 +1311,9 @@
     return genericPickAiLineup(side);
   };
   takeAiAction = async function () {
-    const routine = lv2Routine();
     const actorUid = game.current && game.current.side === 1 ? game.current.uid : null;
     const actor = actorUid ? game.players[1].team.find(x => x.uid === actorUid) : null;
+    const routine = lv2Routine() || mutationRoutineFor(actor);
     if (routine && typeof routine.action === 'function' && actorUid) {
       try {
         const done = await routine.action();

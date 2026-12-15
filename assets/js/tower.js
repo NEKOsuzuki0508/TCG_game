@@ -449,7 +449,7 @@ function queueTowerCloudSave(state) {
 }
 // --- UI ---
 function towerTabs(active) {
-  return `<div class="mode-tabs"><button data-act="challengeLevel" data-level="1" class="${active === 1 ? 'on' : ''}"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="${active === 2 ? 'on' : ''}"><b>Lv.2</b><small>強化編成</small></button><button data-act="challengeLevel" data-level="3" class="${active === 3 ? 'on' : ''}"><b>無限塔</b><small>エンドコンテンツ</small></button></div>`;
+  return `<div class="mode-tabs challenge-tabs"><button data-act="challengeLevel" data-level="1" class="${active === 1 ? 'on' : ''}"><b>Lv.1</b><small>通常編成</small></button><button data-act="challengeLevel" data-level="2" class="${active === 2 ? 'on' : ''}"><b>Lv.2</b><small>強化編成</small></button><button data-act="challengeLevel" data-level="3" class="${active === 3 ? 'on' : ''}"><b>無限塔</b><small>エンドコンテンツ</small></button><button data-act="challengeLevel" data-level="4" class="${active === 4 ? 'on' : ''}"><b>変異塔</b><small>混成編成</small></button></div>`;
 }
 function renderTowerHabsPanel(state) {
   const unspent = towerUnspent(state);

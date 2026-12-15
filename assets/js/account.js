@@ -164,6 +164,7 @@ async function accountConnectAfterAuth({ registered = false } = {}) {
       await syncChallenge1ProgressFromCloud();
       if(typeof syncChallenge2ProgressFromCloud==='function') await syncChallenge2ProgressFromCloud();
       if(typeof syncTowerFromCloud==='function') await syncTowerFromCloud();
+      if(typeof syncMutationFromCloud==='function') await syncMutationFromCloud();
       if(typeof syncDailyFromCloud==='function') await syncDailyFromCloud();
     }
     render();
@@ -206,7 +207,7 @@ function accountApplyData(data) {
     deckSlots = clean.decks.map(x => x ? x.slice() : null); saveDeckSlots();
     config.picks = clean.picks.map(x => x.slice()); config.momoBuilds = clean.momoBuilds; saveConfig();
     // チャレンジ編成・チャレンジデッキはローカル保存のみでクラウド同期対象外（従来の challengePicks と同じ扱い）。
-    deckDraft = deckEditTarget === 'tower' ? (typeof ensureTowerState === 'function' && validateDeckArray(towerDeckForStage(ensureTowerState(), deckEditTowerStage), deckEditOptions()) ? deckToCounts(towerDeckForStage(ensureTowerState(), deckEditTowerStage)) : deckRecommended(deckEditFormationIds())) : deckEditTarget === 'challenge' ? (validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds())) : (deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]));
+    deckDraft = deckEditTarget === 'mutation' ? (typeof ensureMutationState === 'function' && validateDeckArray(mutationDeckForStage(ensureMutationState(), deckEditTowerStage), deckEditOptions()) ? deckToCounts(mutationDeckForStage(ensureMutationState(), deckEditTowerStage)) : deckRecommended(deckEditFormationIds())) : deckEditTarget === 'tower' ? (typeof ensureTowerState === 'function' && validateDeckArray(towerDeckForStage(ensureTowerState(), deckEditTowerStage), deckEditOptions()) ? deckToCounts(towerDeckForStage(ensureTowerState(), deckEditTowerStage)) : deckRecommended(deckEditFormationIds())) : deckEditTarget === 'challenge' ? (validateDeckArray(challengeDeck) ? deckToCounts(challengeDeck) : deckRecommended(deckEditFormationIds())) : (deckSlots[deckEditSide] ? deckToCounts(deckSlots[deckEditSide]) : deckRecommended(config.picks[deckEditSide]));
   } finally { accountSuppress = false }
 }
 async function accountDownload() {
