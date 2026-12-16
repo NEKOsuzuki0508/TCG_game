@@ -25,7 +25,7 @@ const TARG = { 1100:['enemy'],1101:['enemy'],1102:['enemy'],1103:['enemy'],1104:
 // 1204は本文の「敵1体に磁気波動付与」を対象選択とし、味方全体回復・状態異常解除は自動処理（1104の味方選択とは異なる）。
 Object.assign(TARG, { 1200:['enemy'],1201:['enemy'],1202:['enemy'],1203:['enemy'],1204:['enemy'],1205:['enemy'],1206:['enemy'],1207:['enemy'],1208:['enemy'],1209:['enemy'],1210:['ally'],1211:['enemy'],1212:['enemy'],1213:['enemy'],1214:['enemy'],1215:['enemy'],1216:['enemy'],1217:['none'],1218:['enemy'],1219:['enemy'],1220:['enemy'],1221:['enemy'],1222:['enemy'],1223:['enemy'],1224:['enemy'],1225:['enemy'],1226:['none'],1227:['enemy'],1228:['ally'],1229:['enemy'],1230:['enemy'],1231:['enemy'],1232:['enemy'],1233:['enemy'],1234:['none'],1235:['enemy'] });
 const HELP = {
-  'いずみのみず': '味方1人のHP+30', 'にがいお茶': '味方1人の次の攻撃ダメージ+30（出場ターン）', 'つちのかたまり': '味方1人のぼうぎょ+30（出場ターン）', 'かみなりのたね': '味方1人のすばやさ+30（出場ターン）', 'かんぽうゼリー': '味方1人の状態異常を1つ解除', '流れる魔力': '味方の技必要MP−1（出場ターン）', '止められた魔力': '敵の技必要MP+1（出場ターン）', 'まほうの甲冑': '味方フィールド全員が敵の攻撃を防ぐ（出場ターン・1戦1回）', 'ひらめきの一手': '手札を1枚捨て、1枚引く', 'ヒメアオホノカ': '出場から5ターン以内に使用：味方フィールド全員のHP+10', '市販結界装置': '味方のキャラクター1人を選ぶ。そのキャラクターが次に受ける攻撃を防ぐ。ただし、その攻撃がやみカードを用いる攻撃の場合、ダメージ半減にとどまる。', [EXCEED_CARD]: 'ターン開始時に手札または捨て札から発動。対象はゲーム中1回まで。超排撃・吸転換・賦活醒から1つを選ぶ。どれを選んでも共通効果（次のターン、HP以外の全ステータス0・行動不可・ベンチへ戻れない）が必ず発動する。'
+  'いずみのみず': '味方1人のHP+30', 'にがいお茶': 'そのターンだけ、味方1人の攻撃ダメージ+30', 'つちのかたまり': 'そのターンだけ、味方1人のぼうぎょ+30', 'かみなりのたね': 'そのターンだけ、味方1人のすばやさ+30', 'かんぽうゼリー': '味方1人の状態異常を1つ解除', '流れる魔力': 'そのターンだけ、味方の技必要MP−1', '止められた魔力': 'そのターンだけ、敵の技必要MP+1', 'まほうの甲冑': 'そのターンだけ、味方フィールド全員が敵の攻撃を防ぐ（1戦1回）', 'ひらめきの一手': '手札を1枚捨て、1枚引く', 'ヒメアオホノカ': '出場から5ターン以内に使用：味方フィールド全員のHP+10', '市販結界装置': '味方のキャラクター1人を選ぶ。そのキャラクターが次に受ける攻撃を防ぐ。ただし、その攻撃がやみカードを用いる攻撃の場合、ダメージ半減にとどまる。', [EXCEED_CARD]: 'ターン開始時に手札または捨て札から発動。対象はゲーム中1回まで。超排撃・吸転換・賦活醒から1つを選ぶ。どれを選んでも共通効果（次のターン、HP以外の全ステータス0・行動不可・ベンチへ戻れない）が必ず発動する。'
 };
 const AI_ACTION_DELAY_MS = 1400;
 const ACTION_REVEAL_DELAY_MS = 450;
@@ -322,7 +322,7 @@ function makePlayer(side) {
   };
 }
 function draw(side, n = 1) { let p = game.players[side]; for (let i = 0; i < n; i++) { if (!p.deck.length) { if (!p.discard.length) break; p.deck = shuffled(p.discard); p.discard = []; log(`${side ? '赤' : '青'}：捨て札を山札へシャッフル`) } p.hand.push(p.deck.pop()) } }
-function supportAvailable(side, name) { const entrants = field(side).filter(h => h.enteredTurn === game.turn); if (['流れる魔力', '止められた魔力', 'まほうの甲冑', 'にがいお茶', 'つちのかたまり', 'かみなりのたね'].includes(name)) return entrants.length > 0; if (name === 'ヒメアオホノカ') return field(side).some(h => h.enteredTurn > 0 && game.turn - h.enteredTurn < 5); return true }
+function supportAvailable(side, name) { if (name === 'ヒメアオホノカ') return field(side).some(h => h.enteredTurn > 0 && game.turn - h.enteredTurn < 5); return true }
 function searchDeck(side, fn) { let deck = game.players[side].deck, idx = deck.findIndex(fn); if (idx < 0) return false; let card = deck.splice(idx, 1)[0]; game.players[side].hand.push(card); game.players[side].deck = shuffled(deck); log(`${side ? '赤' : '青'}：山札から${card}を獲得`); return true }
 // ヴェイン「アビサルヴェノム」等の「状態異常・ステータス減少を受けたとき」反応は、
 // 1回の効果適用につき対象1人あたり1回だけ発動する（攻-10と防-10を同時に受ける効果で
@@ -358,7 +358,7 @@ function ailment(h, kind, sourceUid = null) { if (!h || h.hp <= 0) return; if (k
 function noteSleepCleared(h) { if (h && baseCardId(h) === 101 && game) h.sleepClearedTurn = game.turn }
 function cure(h) { for (let k of ['sleep', 'burn', 'poison', 'confusion', 'charm']) if (h[k] > 0) { if (k === 'confusion') { h.confusionStacks = Math.max(0, (h.confusionStacks || 1) - 1); if (!h.confusionStacks) h.confusion = 0 } else if (k === 'sleep') { h[k] = 0; noteSleepCleared(h) } else h[k] -= 1; if (k === 'charm' && h.charm <= 0) h.charmSources = []; log(`治療：${h.name}の状態異常を1つ解除`); return true } return false }
 function nextShield(h, n) { h.nextIn.push(n) }
-function extraAttack(h, n) { h.nextOut.push(n) }
+function extraAttack(h, n, untilTurn) { h.nextOut.push(untilTurn == null ? n : { n, until: untilTurn }) }
 function wasAttacked(h) { return (h.flags.attackedTurn || 0) === game.turn }
 function flagged(h, k) { return h.flags[k] === game.turn }
 function claim(h, k) { if (flagged(h, k)) return false; h.flags[k] = game.turn; return true }
@@ -381,7 +381,7 @@ function rawAttackBonus(actor, target, side) {
     const tn = HERO_MAP[h.id]?.traitName || ''; if (tn === 'ふくつのしれいとう' && h.hp > 0 && h.hp <= h.maxHp / 2) b += 10; if (tn === 'たよれるしれいとう' && h.hp > h.maxHp / 2) b += 10
   }
   b -= actor.burn * 10;
-  if (actor.nextOut.length) b += actor.nextOut.shift();
+  if (actor.nextOut.length) { const x = actor.nextOut.shift(); b += typeof x === 'number' ? x : x.n }
   if (typeof sourceAttackBonus === 'function') b += sourceAttackBonus(actor, target, side) || 0; if(typeof enemy1100RawAttackBonus==='function')b+=enemy1100RawAttackBonus(actor);
   if (allies.some(x => traitNameOf(x) === 'ファーストペンギン')) { let maxSpeed = -Infinity; for (const y of allies) { const sp = stat(y, 'speed'); if (sp > maxSpeed) maxSpeed = sp } if (allies.some(x => traitNameOf(x) === 'ファーストペンギン' && stat(x, 'speed') >= maxSpeed)) b += 10 }
   if (target && actorTrait === 'せんりがん') { let lowest; for (const x of field(1 - side)) if (!lowest || stat(x, 'defense') < stat(lowest, 'defense')) lowest = x; if (lowest?.uid === target.uid) b += 10 }
@@ -478,7 +478,7 @@ function getPayment(side, skill) {
   return best ? usedSpecial.concat(best.idx) : null
 }
 function consume(side, payment) { let p = game.players[side]; payment.slice().sort((a, b) => b - a).forEach(i => p.discard.push(...p.hand.splice(i, 1))); }
-function dropRoundFlags() { for (let p of game.players) { p.assistUsed = false; p.attacks = 0; p.c2MeimeiTriggered=false; p.mpMod = 0; for (let h of p.team) { h.acted = false; h.flags = {}; h.buffs = h.buffs.filter(x => x.until >= game.turn) } } game.counterThisTurn = [0, 0] }
+function dropRoundFlags() { for (let p of game.players) { p.assistUsed = false; p.attacks = 0; p.c2MeimeiTriggered=false; p.mpMod = 0; for (let h of p.team) { h.acted = false; h.flags = {}; h.buffs = h.buffs.filter(x => x.until >= game.turn); h.nextOut = (h.nextOut || []).filter(x => typeof x === 'number' || x.until >= game.turn) } } game.counterThisTurn = [0, 0] }
 function checkVictory() {
   if (!game || game.phase === 'ended') return false; if (game.pendingDeathTraits?.length || game.manualPending?.deathTrigger) return false; let a = alive(0).length, b = alive(1).length;
   if (!a || !b) { finish(!a && !b ? -1 : (!a ? 1 : 0)); return true } return false
@@ -1246,7 +1246,7 @@ async function resolveRiyohoCard(cardName, targetUid) {
     case 'どくカード': ailment(target, 'poison'); break;
     case 'ひかりカード': game.actionOrderShift = { targetUid: target.uid, casterUid: actor.uid, createdTurn: game.turn }; log(`ひかりカード：${target.name}の次の行動を${actor.name}の次の行動直前へ移す予約`); break;
     case 'いずみのみず': heal(target, 30); break;
-    case 'にがいお茶': extraAttack(target, 30); break;
+    case 'にがいお茶': extraAttack(target, 30, game.turn); break;
     case 'つちのかたまり': buff(target, 'defense', 30, 0); break;
     case 'かみなりのたね': buff(target, 'speed', 30, 0); break;
     case 'かんぽうゼリー': cure(target); break;
@@ -1267,7 +1267,7 @@ function startAssist(side, name, target) {
   let idx = p.hand.indexOf(name); if (idx < 0) return;
   if (name === 'まほうの甲冑' && p.usedMagicArmor) { alert('まほうの甲冑は1試合に1回です'); return }
   p.hand.splice(idx, 1); p.discard.push(name); p.assistUsed = true; game.dailyStats = game.dailyStats || { support: [0, 0] }; game.dailyStats.support[side] = (game.dailyStats.support[side] || 0) + 1; selected = null; log(`${side ? '赤' : '青'} 補助：「${name}」`);
-  switch (name) { case 'いずみのみず': heal(target, 30); break; case 'にがいお茶': extraAttack(target, 30); break; case 'つちのかたまり': buff(target, 'defense', 30, 0); break; case 'かみなりのたね': buff(target, 'speed', 30, 0); break; case 'かんぽうゼリー': cure(target); break; case '流れる魔力': p.mpMod -= 1; break; case '止められた魔力': game.players[1 - side].mpMod += 1; break; case 'まほうの甲冑': p.usedMagicArmor = true; field(side).forEach(x => x.shieldTurn = game.turn); break; case '市販結界装置': if (target) { target.nextCommercialBarrier = (target.nextCommercialBarrier || 0) + 1; log(`市販結界装置：${target.name}に次の攻撃を防ぐ結界を付与（やみカード攻撃は半減）`) } break; case 'ひらめきの一手': if (p.hand.length) { let j = rand(p.hand.length); p.discard.push(...p.hand.splice(j, 1)) } draw(side, 2); break; case 'ヒメアオホノカ': field(side).forEach(h => heal(h, 10)); break; }
+  switch (name) { case 'いずみのみず': heal(target, 30); break; case 'にがいお茶': extraAttack(target, 30, game.turn); break; case 'つちのかたまり': buff(target, 'defense', 30, 0); break; case 'かみなりのたね': buff(target, 'speed', 30, 0); break; case 'かんぽうゼリー': cure(target); break; case '流れる魔力': p.mpMod -= 1; break; case '止められた魔力': game.players[1 - side].mpMod += 1; break; case 'まほうの甲冑': p.usedMagicArmor = true; field(side).forEach(x => x.shieldTurn = game.turn); break; case '市販結界装置': if (target) { target.nextCommercialBarrier = (target.nextCommercialBarrier || 0) + 1; log(`市販結界装置：${target.name}に次の攻撃を防ぐ結界を付与（やみカード攻撃は半減）`) } break; case 'ひらめきの一手': if (p.hand.length) { let j = rand(p.hand.length); p.discard.push(...p.hand.splice(j, 1)) } draw(side, 2); break; case 'ヒメアオホノカ': field(side).forEach(h => heal(h, 10)); break; }
   finishSupportPrompt(); render(); persist()
 }
 function targetOfAssist(name) { return ['いずみのみず', 'にがいお茶', 'つちのかたまり', 'かみなりのたね', 'かんぽうゼリー', '市販結界装置'].includes(name) ? 'ally' : 'none' }
