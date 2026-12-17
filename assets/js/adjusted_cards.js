@@ -253,14 +253,15 @@ function enemy1100Alive(side,id) { return game.players[side].team.some(x=>x.hp>0
 function enemy1100TeamHas(side) { return game.players[side].team.some(x=>baseCardId(x)>=1100&&baseCardId(x)<=1135); }
 const __enemy1100TeamCache = new WeakMap();
 function enemy1100TeamHasCached(side) { const team = game.players[side].team; let v = __enemy1100TeamCache.get(team); if (v === undefined) { v = enemy1100TeamHas(side); __enemy1100TeamCache.set(team, v) } return v }
-function enemy1100True(actor,target,n,label) {
+function enemy1100True(actor,target,n,label,skillFixed=false) {
     if(!target||target.hp<=0)return 0;
     const side=actor?ownerOf(actor):1-ownerOf(target);
     const magneticBonus=/磁気波動/.test(label||'')&&enemy1100Has(side,1101)?10:0;
     const cedricBonus=enemy1100Alive(side,1110)?10:0;
     const adelBonus=enemy1100Alive(side,1119)&&enemy1100Debilitated(target)?10:0;
     const spreadBonus=/(拡散|隣接|連鎖電界|アクアスピア|インパクトスプレッド|レイジアンカー|ギガディフュージョン)/.test(label||'')&&enemy1100Has(side,1116)?10:0;
-    return directDamage(null,target,n+magneticBonus+cedricBonus+adelBonus+spreadBonus,label||'確定ダメージ',false);
+    // 確定ダメージ技（skillFixed）は甲冑・結界等の攻撃防御で防げる。とくせい由来の確定ダメージは従来どおり防げない。
+    return directDamage(skillFixed?actor:null,target,n+magneticBonus+cedricBonus+adelBonus+spreadBonus,label||'確定ダメージ',!!skillFixed);
 }
 function enemy1100HasAilment(h) { return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm)); }
 function enemy1100Debilitated(h) { return enemy1100HasAilment(h)||statDebuff(h); }
@@ -481,7 +482,7 @@ function enemy1100EndRound() {
 async function enemy1100SkillEffect(h,i,t,sourceId=null) {
     const id=sourceId??baseCardId(h),side=ownerOf(h),foes=field(1-side),allies=field(side);
     const hit=async(target,power,bonus=0,opts={})=>{if(target&&target.hp>0)await damage(h,target,power,bonus,{name:HERO_MAP[id].skills[i].name,...opts});};
-    const fixed=(target,n,label)=>enemy1100True(h,target,n,label||HERO_MAP[id].skills[i].name);
+    const fixed=(target,n,label)=>enemy1100True(h,target,n,label||HERO_MAP[id].skills[i].name,true);
     const adj=target=>enemyAdjacent(target).slice();
     const weakenedTarget=target=>enemy1100Debilitated(target);
     switch(id){

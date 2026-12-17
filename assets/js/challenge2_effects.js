@@ -4,9 +4,10 @@ function c2Has(side,id){return field(side).some(h=>h.id===id&&h.hp>0)}
 function c2Alive(side,id){return game.players[side].team.some(h=>h.id===id&&h.hp>0)}
 function c2Debilitated(h){return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm||statDebuff(h)))}
 function c2Ailmented(h){return !!(h&&(h.burn||h.poison||h.sleep||h.confusion||h.charm))}
-function c2True(actor,target,n,label){
+function c2True(actor,target,n,label,skillFixed=false){
   if(!target||target.hp<=0)return 0;
-  return directDamage(actor,target,n,label||'確定ダメージ',false);
+  // 確定ダメージ技（skillFixed）は甲冑・結界等の攻撃防御で防げる。とくせい由来は従来どおり。
+  return directDamage(actor,target,n,label||'確定ダメージ',!!skillFixed);
 }
 function challenge2FixedDamageBonus(actor,target,amount,reason,includeAdel=true){
   if(!target||amount<=0)return amount;
@@ -207,7 +208,7 @@ function challenge2EndRound(){
 async function challenge2SkillEffect(h,i,t,sourceId=null){
   const id=sourceId??h.id,side=ownerOf(h),foes=field(1-side),allies=field(side),sk=HERO_MAP[id].skills[i];
   const hit=async(target,power,bonus=0,opts={})=>{if(target&&target.hp>0)await damage(h,target,power,opts.trueOnly?power+bonus:bonus,{name:sk.name,...opts});};
-  const fixed=(target,n,label=sk.name)=>c2True(h,target,n,label);
+  const fixed=(target,n,label=sk.name)=>c2True(h,target,n,label,true);
   switch(id){
     case 1200:{await hit(t,80);const pool=field(1-side);for(let k=0;k<3&&pool.length;k++)c2Mark(pool[rand(pool.length)],1,c2MagneticPower(h));break;}
     case 1201:{let x=foes.filter(x=>x.marks>0).sort((a,b)=>b.marks-a.marks)[0]||t;for(let k=0;k<2&&x&&x.hp>0;k++)await hit(x,25,0,{comboHits:2});if(x&&x.hp>0)challenge2Burst(x,h);break;}
