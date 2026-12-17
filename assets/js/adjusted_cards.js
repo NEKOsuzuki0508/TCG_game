@@ -213,7 +213,7 @@ async function restoredSkillEffect(h, i, t, sourceId = null) {
         case 1006: await hit(60); break;
         case 1007: await hit(50, t.hp < t.maxHp / 2 ? 15 : 0); break;
         case 1008: { const x = en.slice().sort((a, b) => a.hp - b.hp)[0]; if (x) await hit(60, 10, x); break; }
-        case 1009: await hit(60, wasAttacked(h) ? 15 : 0); break;
+        case 1009: await hit(60, h.lastHitTurn === game.turn ? 15 : 0); break;
         case 1010: { const prev = t.lastHitTurn === game.turn - 1; heal(t, prev ? 20 : 10); break; }
         case 1011: await hit(60, game.players[side].team.filter(x => x.hp <= 0).length * 10); break;
         case 1012: await hit(60); break;
@@ -223,7 +223,7 @@ async function restoredSkillEffect(h, i, t, sourceId = null) {
         case 1016: for (const x of [t, ...enemyAdjacent(t)]) buff(x, 'speed', -10, 0); break;
         case 1017: { let triple = en.length === 3; for (const x of en.slice()) { await hit(40, 0, x); if (triple && x.hp > 0) sourceTrue(h, x, 15, 'ギガディフュージョン・追加', true); } break; }
         case 1018: await hit(60); break;
-        case 1019: await hit(50); if (t.hp > 0) t.banSkills = 1; break;
+        case 1019: await hit(50); if (t.hp > 0) banSkillsNextTurn(t); break;
         case 1020: await hit(60, sourceDebilitated(t) ? 15 : 0); break;
         case 1021: { await hit(50); withDebuffEvent(() => { if (t.hp > 0 && roll(.4)) ailment(t, 'confusion'); if (t.hp > 0 && roll(.4)) ailment(t, 'poison'); }); break; }
         case 1022: ailment(t, 'sleep'); break;
@@ -267,7 +267,7 @@ function enemy1100Debilitated(h) { return enemy1100HasAilment(h)||statDebuff(h);
 function enemy1100DebuffTypeCount(h) {
     if(!h)return 0;
     let count=['burn','sleep','poison','charm','confusion'].filter(k=>!!h[k]).length;
-    for(const key of ['attack','defense','speed'])if((h.buffs||[]).some(b=>b.stat===key&&b.amount<0&&b.until>=game.turn))count++;
+    for(const key of ['attack','defense','speed'])if((h.buffs||[]).some(b=>b.stat===key&&b.amount<0&&buffActive(b)))count++;
     return count;
 }
 function enemy1100GiveBurn(target) {
@@ -505,7 +505,7 @@ async function enemy1100SkillEffect(h,i,t,sourceId=null) {
     case 1106: await hit(t,90);break;
     case 1107:{const wasBelow=t.hp<t.maxHp*.5;await hit(t,stat(h,'attack'));if(wasBelow&&t.hp>0)fixed(t,30,'リベンジスラッシュ追加');break;}
     case 1108:{const x=foes.slice().sort((a,b)=>a.hp-b.hp)[0];if(x){await hit(x,80);if(x.hp>0)fixed(x,20,'スナイプリベンジ追加');}break;}
-    case 1109: await hit(t,stat(h,'defense'));if(wasAttacked(h))fixed(t,30,'カウンターブラスト追加');break;
+    case 1109: await hit(t,stat(h,'defense'));if(h.lastHitTurn===game.turn&&t.hp>0)fixed(t,30,'カウンターブラスト追加');break;
     case 1110:{const prev=t.lastHitTurn===game.turn-1;heal(t,prev?50:30);break;}
     case 1111:{const fallen=game.players[side].team.filter(x=>x.hp<=0).length;await hit(t,stat(h,'attack'));if(fallen)fixed(t,fallen*20,'ファイナルリベンジ追加');break;}
     case 1112: await hit(t,90);break;
@@ -515,7 +515,7 @@ async function enemy1100SkillEffect(h,i,t,sourceId=null) {
     case 1116:{for(const x of [t,...adj(t)])buff(x,'speed',-10,1);const ally=allies.find(x=>x.uid!==h.uid)||h;buff(ally,'defense',10,1);break;}
     case 1117:{const triple=foes.length>=3,power=50+(enemy1100Has(side,1116)?10:0);for(const x of foes.slice()){await hit(x,power,0,{redirect:false});if(triple&&x.hp>0)fixed(x,20,'ギガディフュージョン追加');}break;}
     case 1118: await hit(t,90);break;
-    case 1119: await hit(t,stat(h,'attack'));if(t.hp>0)t.banSkills=1;break;
+    case 1119: await hit(t,stat(h,'attack'));if(t.hp>0)banSkillsNextTurn(t);break;
     case 1120: await hit(t,80);if(t.hp>0&&weakenedTarget(t))fixed(t,40,'チェインキャノン追加');break;
     case 1121:
         await hit(t,stat(h,'attack'));

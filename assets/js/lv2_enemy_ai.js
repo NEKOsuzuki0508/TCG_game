@@ -126,7 +126,7 @@
     var alliesToAct = allies.filter(function (x) { return x.uid !== h.uid && !x.acted; }).length;
     var taunts = activeTaunts(1).filter(function (x) { return x.hp > 0; });
     var targets = taunts.length ? taunts : foes;
-    var banned = h.banAttackTurn === game.turn;
+    var banned = attackBanned(h);
     var tsumugiPending = allies.some(function (x) { return x.id === 1207 && !x.acted && x.uid !== h.uid; });
 
     var options = [];
@@ -145,7 +145,7 @@
         if (target.lastHitTurn === game.turn) s += 10; // focus fire / secure
         if (tsumugiPending && target.hp >= target.maxHp / 2 && target.hp - raw < target.maxHp / 2) s += 12;
         if (target.sleep > 0) s -= 15;
-        if (target.banAttackTurn === game.turn) s -= 10;
+        if (attackBanned(target)) s -= 10;
       }
       s -= Math.max(0, raw - target.hp) * 0.35; // overkill waste
       if (e.blocked) {
@@ -298,7 +298,7 @@
     const killBonus = (t, dmg) => (dmg >= t.hp ? 70 : 0);
 
     // 通常攻撃（燃焼バフ下では技より強いことが多い）。攻撃不可中は候補から外し、非攻撃技を優先する。
-    for (const t of (h.banAttackTurn === game.turn ? [] : foes)) {
+    for (const t of (attackBanned(h) ? [] : foes)) {
       const dmg = hitDmg(atk, t, false);
       let sc = dmg * W(t) + killBonus(t, dmg);
       if (h.id === 1227 && t.combustion && dmg > 0) sc += 15; // イグナ追撃
@@ -311,7 +311,7 @@
     skills.forEach((s, i) => {
       const pay = getPayment(side, s);
       if (!pay || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) return;
-      if (h.banAttackTurn === game.turn && isAttackSkill(s)) return;
+      if (attackBanned(h) && isAttackSkill(s)) return;
       let mpPenalty = 10 * s.cost;
       if (vulcanPending && handMp - s.cost < 4) mpPenalty += 25;
       const type = skillTargetType(h, s, i);
@@ -466,7 +466,7 @@
   function statusSkillPayable(h) {
     const s = battleSkills(h)[0];
     return s && getPayment(1, s) && !skillExhausted(h, s, 0) && canAiUseSkill(h, s, 0)
-      && !(h.banAttackTurn === game.turn && isAttackSkill(s));
+      && !(attackBanned(h) && isAttackSkill(s));
   }
 
   // 出場スコア：エンジン役（ヴェイン＝チップ、マゼリア＝被弾デバフ）を常時出場させる。
@@ -514,12 +514,12 @@
     const price = statusMpPrice(), { doku, yami } = statusHandInfo();
     const skill = battleSkills(h)[0];
     // 封じ中は技を選ぶと行動自体を失うため通常攻撃に切り替える。
-    const payable = statusSkillPayable(h) && !h.banSkills;
+    const payable = statusSkillPayable(h) && !skillBanned(h);
     let best = null;
     const consider = (score, fn) => { if (!best || score > best.score) best = { score, fn }; };
     for (const t0 of foes) {
       // 通常攻撃（攻撃不可中は候補から外し、非攻撃技だけを検討する）
-      if (h.banAttackTurn !== game.turn) {
+      if (!attackBanned(h)) {
         const e = statusEstHit(h, t0, stat(h, 'attack'));
         let sc = statusTargetScore(e.t, e.dmg);
         if (e.blocked) sc = e.armor ? -30 : 14 + statusCoreValue(e.t) * 0.2; // 結界は安く割る
@@ -539,7 +539,7 @@
         const e = statusEstHit(h, t0, stat(h, 'attack'));
         let sc = statusTargetScore(e.t, e.dmg) - cost;
         const t = e.t;
-        if (!t.banSkills && e.dmg < t.hp) {
+        if (!skillBanned(t) && e.dmg < t.hp) {
           sc += DISABLE_WEIGHT * (30 + statusCoreValue(t) * 0.55 + (!t.acted ? 24 : 6));
           if (t.sleep) sc -= 20;     // ダメージで起こすが封じは残る
         }
@@ -789,7 +789,7 @@
     const side = game.current.side, opp = 1 - side;
     const h = game.players[side].team.find(x => x.uid === game.current.uid);
     if (!h || h.hp === 0) return nextActor();
-    if (h.banAttackTurn === game.turn) { log(h.name + 'は攻撃不可のため行動をスキップ（連撃AI）'); endAction(h); return; }
+    if (attackBanned(h)) { log(h.name + 'は攻撃不可のため行動をスキップ（連撃AI）'); endAction(h); return; }
     const foes = field(opp);
     if (!foes.length) { endAction(h); return; }
     const taunts = activeTaunts(side).filter(x => x.hp > 0);
@@ -1010,10 +1010,10 @@
     if (!foes.length) return false;
     let best = null;
     const consider = (score, fn) => { if (!best || score > best.score) best = { score, fn }; };
-    if (h.banAttackTurn !== game.turn) for (const t of foes) consider(evalOption(h, null, t, foes), () => actNormal(h, t));
+    if (!attackBanned(h)) for (const t of foes) consider(evalOption(h, null, t, foes), () => actNormal(h, t));
     battleSkills(h).forEach((s, i) => {
       if (!getPayment(SIDE, s) || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) return;
-      if (h.banAttackTurn === game.turn && isAttackSkill(s)) return;
+      if (attackBanned(h) && isAttackSkill(s)) return;
       for (const t of foes) consider(evalOption(h, s, t, foes), () => actSkill(h, i, t));
     });
     if (!best) { log(h.name + 'は行動をパス（拡散AI）'); endAction(h); return true; }
@@ -1216,9 +1216,9 @@
     if (!foes.length) { endAction(h); return; }
     const skill = battleSkills(h)[0];
     const canSkill = skill && getPayment(1, skill) && !skillExhausted(h, skill, 0)
-      && !(h.banAttackTurn === game.turn && isAttackSkill(skill)) && !h.banSkills;
+      && !(attackBanned(h) && isAttackSkill(skill)) && !skillBanned(h);
     const cands = [];
-    if (h.banAttackTurn !== game.turn) for (const t of foes) cands.push({ kind: 'normal', target: t, score: evalNormal(h, t) });
+    if (!attackBanned(h)) for (const t of foes) cands.push({ kind: 'normal', target: t, score: evalNormal(h, t) });
     if (canSkill) {
       for (const t of foes) {
         cands.push({ kind: 'skill', target: t, score: evalSkill(h, t) - skill.cost * MP_VALUE });

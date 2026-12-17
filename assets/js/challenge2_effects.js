@@ -228,7 +228,7 @@ async function challenge2SkillEffect(h,i,t,sourceId=null){
     case 1216:{for(const x of [t,...enemyAdjacent(t)])buff(x,'speed',-20,1);const ally=allies.slice().sort((a,b)=>stat(a,'defense')-stat(b,'defense'))[0];if(ally)buff(ally,'defense',10,1);break;}
     case 1217:{const triple=foes.length>=3;for(const x of foes.slice()){await hit(x,50,0,{redirect:false});if(triple&&x.hp>0)fixed(x,20,'ギガディフュージョン追加');}break;}
     case 1218:await hit(t,90);break;
-    case 1219:await hit(t,stat(h,'attack'));if(t.hp>0)t.banSkills=1;break;
+    case 1219:await hit(t,stat(h,'attack'));if(t.hp>0)banSkillsNextTurn(t);break;
     case 1220:await hit(t,80);if(t.hp>0&&c2Debilitated(t))fixed(t,40,'チェインキャノン追加');break;
     case 1221:await hit(t,stat(h,'attack'));if(t.hp>0)withDebuffEvent(()=>{if(roll(.5))ailment(t,'confusion');if(roll(.5))ailment(t,'poison');});break;
     case 1222:{const _k=roll(.5)?'sleep':'charm';withDebuffEvent(()=>{ailment(t,_k,_k==='charm'?h.uid:null);buff(t,'defense',-15,1);});break;}
