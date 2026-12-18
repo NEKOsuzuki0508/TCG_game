@@ -31,7 +31,7 @@ function c2MagneticPower(source){return source?Math.round(stat(source,'attack')*
 function c2Mark(target,count=1,power=20){
   if(!target||target.hp<=0)return;
   const side=1-ownerOf(target);
-  if(c2Alive(side,1202)&&roll(.8))count+=2;
+  if(c2Alive(side,1202)&&luckRoll(game.players[side].team.find(x=>baseCardId(x)===1202),.8))count+=2;
   for(let i=0;i<count;i++){
     if(target.hp<=0)break;
     if(target.marks<3){
@@ -100,7 +100,7 @@ function challenge2TurnStart(){
     if(c2Alive(side,1213))for(const x of teamAlive(side))buff(x,'defense',10,0);
     if(c2Alive(side,1219)&&foes.length)withDebuffEvent(()=>{for(const x of shuffled(foes).slice(0,2)){buff(x,'attack',-10,0);buff(x,'defense',-10,0);}});
     if(c2Alive(side,1225)){const pool=game.players[1-side].team.filter(x=>x.hp>0&&!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)],25);}
-    if(c2Alive(side,1230)&&roll(.5))searchDeck(side,c=>/^[123]MP$/.test(c));
+    if(c2Alive(side,1230)&&luckRoll(game.players[side].team.find(x=>baseCardId(x)===1230),.5))searchDeck(side,c=>/^[123]MP$/.test(c));
     if(game.players[side].c2OlgaDiscount){game.players[side].c2OlgaDiscount=false;game.players[side].mpMod-=1;log('オルガ「重爆撃陣形」：このターンの技コスト−1MP');}
   }
 }
@@ -168,12 +168,12 @@ async function challenge2AfterNormal(actor,target){
   }
   if(actor.id===1232&&!actor.c2NormalTraitUsed&&!actor.c2ExtraNormalActive&&target&&target.hp>0){
     actor.c2NormalTraitUsed=true;
-    if(roll(.5)){actor.c2ExtraNormalActive=true;log('ビスコット「ストリングエアショー」：追加通常攻撃');
+    if(luckRoll(actor,.5)){actor.c2ExtraNormalActive=true;log('ビスコット「ストリングエアショー」：追加通常攻撃');
       for(let i=0;i<3&&target.hp>0;i++)await damage(actor,target,Math.round(stat(actor,'attack')*.35/10)*10,0,{normal:true,comboHits:3,name:'追加通常攻撃'});
       actor.c2ExtraNormalActive=false;
     }
   }
-  if(actor.id===1235&&!actor.c2EmmaTraitUsed){actor.c2EmmaTraitUsed=true;if(roll(.5)){actor.c2EmmaSpeedBonus=(actor.c2EmmaSpeedBonus||0)+10;if(foes.length)c2True(actor,foes[rand(foes.length)],10,'エマ「オーバーブースト」');}}
+  if(actor.id===1235&&!actor.c2EmmaTraitUsed){actor.c2EmmaTraitUsed=true;if(luckRoll(actor,.5)){actor.c2EmmaSpeedBonus=(actor.c2EmmaSpeedBonus||0)+10;if(foes.length)c2True(actor,foes[rand(foes.length)],10,'エマ「オーバーブースト」');}}
 }
 function challenge2AfterAttack(actor,target,amount,options){
   const side=ownerOf(actor);
@@ -231,12 +231,12 @@ async function challenge2SkillEffect(h,i,t,sourceId=null){
     case 1218:await hit(t,90);break;
     case 1219:await hit(t,stat(h,'attack'));if(t.hp>0)banSkillsNextTurn(t);break;
     case 1220:await hit(t,80);if(t.hp>0&&c2Debilitated(t))fixed(t,40,'チェインキャノン追加');break;
-    case 1221:await hit(t,stat(h,'attack'));if(t.hp>0)withDebuffEvent(()=>{if(roll(.5))ailment(t,'confusion');if(roll(.5))ailment(t,'poison');});break;
+    case 1221:await hit(t,stat(h,'attack'));if(t.hp>0)withDebuffEvent(()=>{if(luckRoll(h,.5))ailment(t,'confusion');if(luckRoll(h,.5))ailment(t,'poison');});break;
     case 1222:{const _k=roll(.5)?'sleep':'charm';withDebuffEvent(()=>{ailment(t,_k,_k==='charm'?h.uid:null);buff(t,'defense',-15,1);});break;}
     case 1223:await hit(t,100,0,{trueOnly:!!t&&c2Debilitated(t),fixedDamage:!!t&&c2Debilitated(t)});break;
     case 1224:await hit(t,90);if(t.hp>0){if(!t.combustion)c2GiveBurn(t,25);else fixed(t,10,'バタフライエフェクト追加');}break;
     case 1225:{const was=!!t.combustion;await hit(t,80);if(was){t.combustion=0;t.combustionDamage=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)],25);}break;}
-    case 1226:for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(x.hp>0){if(x.combustion)buff(x,'defense',-20,1);else if(roll(.5))c2GiveBurn(x);}}break;
+    case 1226:for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(x.hp>0){if(x.combustion)buff(x,'defense',-20,1);else if(luckRoll(h,.5))c2GiveBurn(x);}}break;
     case 1227:{const was=!!t.combustion;await hit(t,90);if(was){t.combustion=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
     case 1228:heal(t,20);{const pool=field(1-side).filter(x=>!x.combustion);if(pool.length)c2GiveBurn(pool[rand(pool.length)]);}break;
     case 1229:await hit(t,100,0,{trueOnly:!!t?.combustion});break;

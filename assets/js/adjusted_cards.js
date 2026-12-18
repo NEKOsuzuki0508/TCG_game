@@ -105,7 +105,7 @@ function sourceDamageReduce(actor, target, amount) {
     const side = ownerOf(target);
     if (teamAlive(side).some(h => [1006, 1024, 1030].includes(baseCardId(h)) && (h.sourceReduceUntil || 0) >= game.turn)) amount = Math.max(0, amount - 10);
     // メルの被ダメージ半減（攻撃されるごとに30%）
-    if (baseCardId(target) === 1008 && roll(.3)) {
+    if (baseCardId(target) === 1008 && luckRoll(target, .3)) {
         amount = Math.ceil(amount / 2); log('メル「レッサーパンチ」：ダメージ半減');
     }
     return amount;
@@ -118,7 +118,7 @@ function sourceOnMagnet(target, event, initiator = null, neighbors = null) {
         if (wounded) heal(wounded, 10);
     }
     if (hasField(side, 1003)) for (const n of (neighbors || enemyAdjacent(target))) sourceTrue(null, n, 5, 'エレナ「連鎖電界」');
-    if (baseCardId(initiator) === 1001 && roll(.5) && target.hp > 0) magnet(target, 1, false);
+    if (baseCardId(initiator) === 1001 && luckRoll(initiator, .5) && target.hp > 0) magnet(target, 1, false);
 }
 function sourceOnDebuff(target) {
     const side = 1 - ownerOf(target), v = field(side).find(x => baseCardId(x) === 1021);
@@ -157,17 +157,17 @@ function sourceAfterNormal(actor, target) {
     }
     if (baseCardId(actor) === 1014 && target.hp > 0 && actor._piscaAction !== key) {
         actor._piscaAction = key;
-        if (roll(.5)) sourceAdjacentHit(actor, target, 10, 'ピスカ「ルアーボム」', null, false);
+        if (luckRoll(actor, .5)) sourceAdjacentHit(actor, target, 10, 'ピスカ「ルアーボム」', null, false);
     }
     if (baseCardId(actor) === 1035 && actor._emmaAction !== key) {
         actor._emmaAction = key;
-        if (roll(.3)) buff(actor, 'speed', 10, 1);
+        if (luckRoll(actor, .3)) buff(actor, 'speed', 10, 1);
     }
 }
 function sourceAfterSkill(actor) {
     // ミヤ1000: 味方が通常攻撃ではない行動（技の使用）を行ったとき60%で磁気波動1枚。
     const side = ownerOf(actor);
-    if (hasAlive(side, 1000) && roll(.6)) {
+    if (hasAlive(side, 1000) && luckRoll(game.players[side].team.find(x => baseCardId(x) === 1000), .6)) {
         const enemies = field(1 - side); if (enemies.length) magnet(enemies[rand(enemies.length)], 1, false);
     }
 }
@@ -225,12 +225,12 @@ async function restoredSkillEffect(h, i, t, sourceId = null) {
         case 1018: await hit(60); break;
         case 1019: await hit(50); if (t.hp > 0) banSkillsNextTurn(t); break;
         case 1020: await hit(60, sourceDebilitated(t) ? 15 : 0); break;
-        case 1021: { await hit(50); withDebuffEvent(() => { if (t.hp > 0 && roll(.4)) ailment(t, 'confusion'); if (t.hp > 0 && roll(.4)) ailment(t, 'poison'); }); break; }
+        case 1021: { await hit(50); withDebuffEvent(() => { if (t.hp > 0 && luckRoll(h, .4)) ailment(t, 'confusion'); if (t.hp > 0 && luckRoll(h, .4)) ailment(t, 'poison'); }); break; }
         case 1022: ailment(t, 'sleep'); break;
         case 1023: { const ailments = [t.burn > 0, t.poison > 0, t.sleep > 0, t.confusion > 0, t.charm > 0, statDebuff(t)].filter(Boolean).length; await hit(80, 0, t, { trueOnly: ailments >= 2 }); break; }
         case 1024: await hit(60); if (t.hp > 0 && !t.combustion) sourceGiveCombustion(t); break;
         case 1025: { await hit(50); if (t.hp > 0 && t.combustion) { t.combustion = 0; t.combustionDamage = 0; sourceTrue(h, t, 15, 'リヴィア「燃焼爆発」'); const pool = en.filter(x => x.uid !== t.uid && !x.combustion); if (pool.length) sourceGiveCombustion(pool[rand(pool.length)], 10); } break; }
-        case 1026: for (const x of en.slice()) { await hit(30, 0, x); if (x.hp > 0 && !x.combustion && roll(.3)) sourceGiveCombustion(x); } break;
+        case 1026: for (const x of en.slice()) { await hit(30, 0, x); if (x.hp > 0 && !x.combustion && luckRoll(h, .3)) sourceGiveCombustion(x); } break;
         case 1027: await hit(60); if (t.combustion) { t.combustion = 0; for (const x of en.slice()) sourceTrue(h, x, 15, 'イグナ「連鎖爆炎」'); } break;
         case 1028: heal(t, 20); { const pool = en.filter(x => !x.combustion); if (pool.length) sourceGiveCombustion(pool[rand(pool.length)]); } break;
         case 1029: await hit(80, 0, t, { trueOnly: !!t.combustion }); break;
@@ -315,7 +315,7 @@ function enemy1100TurnStart() {
             for(const x of teamAlive(side))buff(x,'defense',10,0);
             enemy1100DefenseTrigger(side);
         }
-        if(enemy1100Alive(side,1130)&&roll(.5)){
+        if(enemy1100Alive(side,1130)&&luckRoll(game.players[side].team.find(x=>baseCardId(x)===1130),.5)){
             const drawn=searchDeck(side,c=>/^[123]MP$/.test(c));
             if(drawn)log('フローリア「風の調べ」：MPカードを1枚ドロー');
         }
@@ -399,12 +399,12 @@ async function enemy1100AfterNormal(actor,target) {
     }
     if(id===1135&&actor._emma1100Action!==key){
         actor._emma1100Action=key;
-        if(roll(.5)){
+        if(luckRoll(actor,.5)){
             buff(actor,'speed',10,999);
             if(foes.length)enemy1100True(actor,foes[rand(foes.length)],10,'エマ「オーバーブースト」');
         }
     }
-    if(id===1132&&roll(.5)&&target&&target.hp>0&&!actor.enemyExtraNormal){
+    if(id===1132&&luckRoll(actor,.5)&&target&&target.hp>0&&!actor.enemyExtraNormal){
         actor.enemyExtraNormal=true;
         actor.normalActionId=(actor.normalActionId||0)+1;
         log('ビスコット「ストリングエアショー」：追加通常攻撃');
@@ -451,7 +451,7 @@ function enemy1100MagnetBurst(target,amount,initiator,neighbors) {
         try{for(const x of (neighbors||enemyAdjacent(target)).slice()){magnet(x,1,false);enemy1100True(null,x,10,'エレナ「連鎖電界」');}}
         finally{game.enemy1100MagnetChainActive=false;}
     }
-    if(baseCardId(initiator)===1101&&roll(.5)&&target.hp>0)magnet(target,1+rand(2),false);
+    if(baseCardId(initiator)===1101&&luckRoll(initiator,.5)&&target.hp>0)magnet(target,1+rand(2),false);
 }
 function enemy1100MagnetCount(target,count,skillOrigin=true) {
     const side=1-ownerOf(target);
@@ -520,13 +520,13 @@ async function enemy1100SkillEffect(h,i,t,sourceId=null) {
     case 1120: await hit(t,80);if(t.hp>0&&weakenedTarget(t))fixed(t,40,'チェインキャノン追加');break;
     case 1121:
         await hit(t,stat(h,'attack'));
-        withDebuffEvent(()=>{if(t.hp>0&&roll(.5))ailment(t,'confusion');if(t.hp>0&&roll(.5))ailment(t,'poison');});
+        withDebuffEvent(()=>{if(t.hp>0&&luckRoll(h,.5))ailment(t,'confusion');if(t.hp>0&&luckRoll(h,.5))ailment(t,'poison');});
         break;
     case 1122: withDebuffEvent(()=>{if(roll(.5))ailment(t,'sleep');else ailment(t,'charm',h.uid);buff(t,'defense',-10,1);});break;
     case 1123: await hit(t,100,0,{ignoreDefense:!!t&&enemy1100Debilitated(t)});break;
     case 1124: await hit(t,90);if(t.hp>0){if(!t.combustion)enemy1100GiveBurn(t);else fixed(t,10,'バタフライエフェクト追加');}break;
     case 1125:{const wasBurning=!!t.combustion;await hit(t,80);if(wasBurning){t.combustion=0;t.combustionDamage=0;if(t.hp>0)fixed(t,20,'フレイムスプレッド燃焼爆発');const pool=field(1-side).filter(x=>x.uid!==t.uid&&!x.combustion);if(pool.length)enemy1100GiveBurn(pool[rand(pool.length)]);}break;}
-    case 1126: for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(x.hp>0){if(x.combustion)buff(x,'defense',-20,1);else if(roll(.5))enemy1100GiveBurn(x);}}break;
+    case 1126: for(const x of foes.slice()){await hit(x,40,0,{redirect:false});if(x.hp>0){if(x.combustion)buff(x,'defense',-20,1);else if(luckRoll(h,.5))enemy1100GiveBurn(x);}}break;
     case 1127:{const wasBurning=!!t.combustion;await hit(t,80);if(wasBurning){t.combustion=0;t.combustionDamage=0;for(const x of field(1-side).slice())fixed(x,25,'ブラストチェイサー連鎖爆炎');}break;}
     case 1128: heal(t,20);{const pool=field(1-side).filter(x=>!x.combustion);if(pool.length)enemy1100GiveBurn(pool[rand(pool.length)]);}break;
     case 1129: await hit(t,100,0,{ignoreDefense:!!t?.combustion});break;
