@@ -442,13 +442,66 @@ function activeKakaekomi(attackerSide) {
   }
   return null;
 }
+// ===== 人／人でない内部タグ（2026-12-18） =====
+// 根拠は TCG__1.docx の用語定義:「人であるキャラクターとは、キャラクターの
+// 紹介文にジェンダーを示す表現（女の子・少女・お姉さん・女性・娘・男の子・
+// 少年・お兄さん・青年・息子）や、特質・職業を示す表現（ちびっこ・迷い子・
+// メモ魔等）が記されているキャラクター、もしくは客観的に考えてホモ・サピエンス
+// であると明白なキャラクター」。人でない＝人でないもの。
+// 紹介文で種族自体が人でないと明示されるもの（九尾の狐の男の子等）は、
+// ジェンダー表現があっても人でないとして扱う。判定一覧と根拠は
+// ~/workspace/tcg-opt/human-tag-20261218.md。1000〜1035・1100〜1135・
+// 1200〜1235番台は全員ジェンダー／職業表現があり人。カスタムカードは
+// 判定材料がないため暫定で人として扱う。タグは内部用で画面表示しない。
+const NON_HUMAN_IDS = new Set([2, 5, 10, 14, 28, 35, 36, 49, 52, 54, 55, 57, 58, 63, 68, 69, 70, 76, 97, 98]);
+function isNonHuman(h) { return !!h && NON_HUMAN_IDS.has(baseCardId(h)) }
+// ===== 身代わり・対象固定（群2、2026-12-18） =====
+// みんなのためなら（27/66）・しつじのつとめ（38）・どろぬま（8）。
+// かかえこみと同じく次の敵1人の攻撃行動1回分を吸い（どろぬまは固定された
+// 敵の攻撃を翌ターン終了まで対象固定）、翌ターン終了で失効する。
+// みがわり死体吸収はユーザー確認済みの仕様（2026-12-18）のため、
+// 身代わり使用者・固定対象が死亡した後も吸収は続く（攻撃は死体に強制され
+// 無効化される）。ベンチにいても吸収する（みがわりの作法に合わせる）。
+// 攻撃対象外（かくれんぼ後手／シータ）の間は吸収しない（かかえこみと同じ）。
+function activeGuardBody(attacker, target) {
+  const side = ownerOf(target);
+  for (const h of game.players[side].team) {
+    const g = h.guardBody;
+    if (!g || game.turn > g.untilTurn) continue;
+    if (h.uid === target.uid) continue;
+    if (declareUntargetable(h)) continue;
+    if (g.attackerUid && g.attackerUid !== attacker.uid) continue;
+    if (g.kind === 'shitsuji') {
+      if (g.protectUid !== target.uid) continue;
+      if (!(target.hp <= target.maxHp * 0.2)) continue;
+    }
+    return h;
+  }
+  return null;
+}
 function forceTauntTarget(src, target, opts = {}) {
   if (!src || !target || !game || ownerOf(target) === ownerOf(src)) return target;
+  if (game._directNoRedirect) return target;
   let forced = activeTaunts(ownerOf(src));
   if (forced.length) {
     if (forced.some(x => x.uid === target.uid)) return target;
     let picked = forced.length === 1 ? forced[0] : forced[rand(forced.length)];
     log(`みがわり：${picked.name}が敵の攻撃対象を引き受けた`); return picked;
+  }
+  if (opts.attack) {
+    // どろぬま: 固定された敵の攻撃は選んだ味方1人のみに当たる
+    const doro = src.doronuma;
+    if (doro && game.turn <= doro.untilTurn && doro.targetUid !== target.uid) {
+      const fixed = unitByUid(doro.targetUid);
+      if (fixed && !declareUntargetable(fixed)) { log(`どろぬま：${src.name}の攻撃は${fixed.name}に引き寄せられた`); target = fixed; }
+    }
+    // みんなのためなら／しつじのつとめ: 次の敵1人の攻撃行動1回分を身代わり
+    const guard = activeGuardBody(src, target);
+    if (guard) {
+      if (!guard.guardBody.attackerUid) guard.guardBody.attackerUid = src.uid;
+      log(`${guard.guardBody.kind === 'shitsuji' ? 'しつじのつとめ' : 'みんなのためなら'}：${guard.name}が${target.name}への攻撃を身代わりした`);
+      return guard;
+    }
   }
   if (opts.kakaekomi !== false) {
     const absorber = activeKakaekomi(ownerOf(src));
@@ -460,6 +513,34 @@ function forceTauntTarget(src, target, opts = {}) {
     }
   }
   return target;
+}
+// からっかぜ／マジックミラーの反撃ダメージは、みがわり等で逸れず直接届く
+function directNoRedirectDamage(attacker, target, amount, reason) {
+  game._directNoRedirect = (game._directNoRedirect || 0) + 1;
+  try { return directDamage(attacker, target, amount, reason, false); }
+  finally { game._directNoRedirect--; }
+}
+// 攻撃ダメージ確定後の跳ね返し（からっかぜ）と反射（マジックミラー）。
+// 戻り値は対象が実際に受けるダメージ。最低10保証分も跳ね返しの対象。
+// 甲冑・結界・シールド等で完全無効化された（0になった）攻撃では消費しない。
+function applyReflectMirror(attacker, target, amount) {
+  if (!(amount > 0) || !attacker || ownerOf(attacker) === ownerOf(target)) return amount;
+  if (target.reflectNext && game.turn <= target.reflectNext.untilTurn) {
+    target.reflectNext = null;
+    log(`からっかぜ：${target.name}が${attacker.name}の攻撃をそのまま跳ね返した（${amount}ダメージ）`);
+    directNoRedirectDamage(target, attacker, amount, 'からっかぜ');
+    return 0;
+  }
+  if (target.magicMirror && game.turn <= target.magicMirror.untilTurn) {
+    const mirrorTarget = unitByUid(target.magicMirror.targetUid);
+    target.magicMirror = null;
+    if (mirrorTarget && mirrorTarget.hp > 0) {
+      const reflected = amount + stat(target, 'attack');
+      log(`マジックミラー：${target.name}が受けたダメージ${amount}+こうげき${stat(target, 'attack')}=${reflected}を${mirrorTarget.name}に与えた`);
+      directNoRedirectDamage(target, mirrorTarget, reflected, 'マジックミラー');
+    } else log('マジックミラー：指定した敵がいないため不発');
+  }
+  return amount;
 }
 function validEnemyTarget(side, target) { let forced = activeTaunts(side); return !forced.length || forced.some(x => x.uid === target.uid) }
 function tryRedirect(src, target, options = {}) { if (options.normal) return target; let side = ownerOf(target); for (let body of field(side)) { if (body.uid === target.uid) continue; let chance = 0; if (baseCardId(body) === 1009) chance = .3; else if (baseCardId(body) === 1109 || body.id === 1209) chance = .5; else if (HERO_MAP[body.id]?.traitName === 'せいかん') chance = .25; let redirect; if(body.id===1209){if(src.c2VanessaTauntCheckedTurn!==game.turn){src.c2VanessaTauntCheckedTurn=game.turn;src.c2VanessaTauntTargetUid=roll(chance)?body.uid:null;}redirect=src.c2VanessaTauntTargetUid===body.uid;}else redirect=((baseCardId(body)===1109||baseCardId(body)===1009)&&roll(chance))||(HERO_MAP[body.id]?.traitName==='せいかん'&&roll(chance))||(baseCardId(body)!==1109&&baseCardId(body)!==1009&&HERO_MAP[body.id]?.traitName!=='せいかん'&&claim(body,'redirect')&&roll(chance)); if (chance && redirect) { log(`防御：${body.name}が${target.name}への攻撃を引き受けた`); return body } } return target }
@@ -511,20 +592,18 @@ function darkSkillDamageReduce(actor, target, amount) {
 }
 function directDamage(attacker, target, amount, reason = '確定ダメージ', isAttack = false) {
   if (!target || target.hp <= 0) return 0;
-  if (isAttack && attacker && ownerOf(attacker) !== ownerOf(target) && declareUntargetable(target)) { log(`${target.name}は宣言効果で攻撃対象にならないため「${reason}」を受けない`); return 0 } if (attacker) target = forceTauntTarget(attacker, target, { kakaekomi: !!isAttack }); if (!target || target.hp <= 0) return 0; let dmg = amount; if(typeof challenge2FixedDamageBonus==='function')dmg=challenge2FixedDamageBonus(attacker,target,dmg,reason); if(dmg>0&&(target.skillDamageReduceUntil||-1)>=game.turn){dmg=Math.max(0,dmg-10);if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target));}
+  if (isAttack && attacker && ownerOf(attacker) !== ownerOf(target) && declareUntargetable(target)) { log(`${target.name}は宣言効果で攻撃対象にならないため「${reason}」を受けない`); return 0 } if (attacker) target = forceTauntTarget(attacker, target, { kakaekomi: !!isAttack, attack: !!isAttack }); if (!target || target.hp <= 0) return 0; let dmg = amount; if(typeof challenge2FixedDamageBonus==='function')dmg=challenge2FixedDamageBonus(attacker,target,dmg,reason); if(dmg>0&&(target.skillDamageReduceUntil||-1)>=game.turn){dmg=Math.max(0,dmg-10);if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target));}
   if (isAttack && attacker && ownerOf(attacker) !== ownerOf(target)) { dmg += (target.vulnerableBonus || 0) + consumeNextAllyBonus(attacker) - (attacker.attackDamagePenalty || 0); dmg = Math.max(0, dmg) }
-  if (isAttack) { dmg = applyDefencesSync(attacker, target, dmg, reason); dmg = darkSkillDamageReduce(attacker, target, dmg) }
+  if (isAttack) { dmg = applyDefencesSync(attacker, target, dmg, reason); dmg = darkSkillDamageReduce(attacker, target, dmg); dmg = applyReflectMirror(attacker, target, dmg) }
   dmg = Math.max(0, dmg); if (dmg) { let hp = target.hp; const adjacentSnapshot=typeof enemyAdjacent==='function'?enemyAdjacent(target).slice():[]; updateHp(target, -dmg); if(!attacker||ownerOf(attacker)!==ownerOf(target))target.lastHitTurn=game.turn; log(`${reason}：${target.name}に${dmg}ダメージ（${hp}→${target.hp}）`); if(typeof enemy1100OnDirectDamage==='function')enemy1100OnDirectDamage(target,dmg,reason,adjacentSnapshot); if(typeof challenge2OnDirectDamage==='function')challenge2OnDirectDamage(target,dmg,reason,adjacentSnapshot) } if (!waiting && !game.pendingDeathTraits?.length) checkVictory(); return dmg
 }
-function applyDefencesSync(attacker, target, damage, reason) { const hostile = attacker && ownerOf(attacker) !== ownerOf(target); if (hostile && target.immuneTurn === game.turn) { log(`${target.name}は敵の攻撃を受けない状態のため「${reason}」を無効化`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } if ((target.nextCommercialBarrier || 0) > 0) { target.nextCommercialBarrier--; if ((game.currentSkillSpecial || []).includes('やみ')) { damage = Math.ceil(damage / 2); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); log(`市販結界装置：${target.name}へのやみカード攻撃を半減（${damage}ダメージ）`) } else { log(`市販結界装置：${target.name}への次の攻撃を防いだ`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } } if (hostile && target.shieldTurn === game.turn) { log(`${target.name}は「まほうの甲冑」で無効化`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } if ((target.nextBarrier || 0) > 0) { target.nextBarrier--; log(`防御：${target.name}が次の攻撃をシールドで無効化`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } if (target.nextHalf > 0) { target.nextHalf--; damage = Math.ceil(damage / 2); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)) } if (target.nextIn.length) { damage = Math.max(0, damage - target.nextIn.shift()); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)) } return damage }
+function applyDefencesSync(attacker, target, damage, reason) { const hostile = attacker && ownerOf(attacker) !== ownerOf(target); if (hostile && isNonHuman(attacker) && game.nonHumanGuardTurn?.[ownerOf(target)] === game.turn) { log(`ヒトじゃないからわかること：人でない${attacker.name}の攻撃を防いだ`); return 0 } if (hostile && target.immuneTurn === game.turn) { log(`${target.name}は敵の攻撃を受けない状態のため「${reason}」を無効化`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } if ((target.nextCommercialBarrier || 0) > 0) { target.nextCommercialBarrier--; if ((game.currentSkillSpecial || []).includes('やみ')) { damage = Math.ceil(damage / 2); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); log(`市販結界装置：${target.name}へのやみカード攻撃を半減（${damage}ダメージ）`) } else { log(`市販結界装置：${target.name}への次の攻撃を防いだ`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } } if (hostile && target.shieldTurn === game.turn) { log(`${target.name}は「まほうの甲冑」で無効化`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } if ((target.nextBarrier || 0) > 0) { target.nextBarrier--; log(`防御：${target.name}が次の攻撃をシールドで無効化`); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)); if(typeof challenge2DefenseTrigger==='function')challenge2DefenseTrigger(ownerOf(target)); return 0 } if (target.nextHalf > 0) { target.nextHalf--; damage = Math.ceil(damage / 2); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)) } if (target.nextIn.length) { damage = Math.max(0, damage - target.nextIn.shift()); if(typeof enemy1100DefenseTrigger==='function')enemy1100DefenseTrigger(ownerOf(target)) } return damage }
 function estimateAttackBonus(actor, target, side) { let next = actor.nextOut.slice(); let value = rawAttackBonus(actor, target, side); actor.nextOut = next; return value }
 async function maybeUseLifeline(actor, target, power, bonusTrue, options, side) { if (!actor || !target || ownerOf(actor) === ownerOf(target) || target.shieldTurn === game.turn) return target; let victimSide = ownerOf(target); let candidates = field(victimSide).filter(h => h.uid !== target.uid && HERO_MAP[h.id]?.traitName === 'きせきのきずな' && Number(h.traitUses || 0) === 0 && !traitExhausted(h)); if (!candidates.length) return target; let attackPower = power + estimateAttackBonus(actor, target, side), defensePower = stat(target, 'defense'); let predicted = options.trueOnly ? bonusTrue : (attackPower <= defensePower ? 10 : attackPower - defensePower) + bonusTrue; if (target.hp - predicted > target.maxHp * .1) return target; if (game.mode === 'ai' && victimSide === 1) { let rescue = candidates[0]; rescue.traitUses = 1; log(`とくせい：${rescue.name}「きせきのきずな」で${target.name}への攻撃を引き受けた`); return rescue } return await new Promise(resolve => { sacrificeResolver = resolve; game.pendingSacrifice = { victimUid: target.uid, attackerUid: actor.uid, candidates: candidates.map(h => ({ uid: h.uid, name: h.name })), predicted }; render() }).then(uid => { if (!uid) return target; let rescue = candidates.find(h => h.uid === uid); if (!rescue) return target; rescue.traitUses = 1; log(`とくせい：${rescue.name}「きせきのきずな」で${target.name}への攻撃を引き受けた`); return rescue }) }
 async function damage(actor, target, power, bonusTrue = 0, options = {}) {
   if (!target || target.hp <= 0) return 0; let side = ownerOf(actor); let originalTarget = target;
-  if (ownerOf(target) !== side && declareUntargetable(target)) { log(`${target.name}は宣言効果で攻撃対象にならないため「${options.name || '攻撃'}」を受けない`); return 0 } let taunts = target && ownerOf(target) !== side ? activeTaunts(side) : [];
-  if (taunts.length) { if (!taunts.some(x => x.uid === target.uid)) target = forceTauntTarget(actor, target) }
-  else if (ownerOf(target) !== side && activeKakaekomi(side) && (!activeKakaekomi(side).kakaekomi.attackerUid || activeKakaekomi(side).kakaekomi.attackerUid === actor.uid)) target = forceTauntTarget(actor, target);
-  else if (options.redirect !== false) target = tryRedirect(actor, target, options);
+  if (ownerOf(target) !== side && declareUntargetable(target)) { log(`${target.name}は宣言効果で攻撃対象にならないため「${options.name || '攻撃'}」を受けない`); return 0 }
+  if (ownerOf(target) !== side) { const forcedTarget = forceTauntTarget(actor, target, { attack: true }); if (forcedTarget !== target) target = forcedTarget; else if (options.redirect !== false) target = tryRedirect(actor, target, options); }
   if (!target || target.hp <= 0) return 0; target = await maybeUseLifeline(actor, target, power, bonusTrue, options, side); if (!target || target.hp <= 0) return 0;
   if (ownerOf(actor) !== ownerOf(target) && ((game.currentSkillSpecial || []).includes('やみ') && traitNameOf(target) === 'もんばん' || (game.currentSkillSpecial || []).includes('水') && traitNameOf(target) === '地に足うまってる')) { log(`とくせい：${target.name}が属性カードの攻撃効果を無効化`); return 0 }
   let bonus = rawAttackBonus(actor, target, side);
@@ -547,7 +626,7 @@ async function damage(actor, target, power, bonusTrue = 0, options = {}) {
   if (actor.attackHalfThisAction && (game.currentSkillSpecial || []).includes('やみ')) amount = Math.ceil(amount / 2); if(options.fixedDamage&&typeof challenge2FixedDamageBonus==='function')amount=challenge2FixedDamageBonus(actor,target,amount,options.name,false); amount+=(actor.attackDamageBonus||0); if (ownerOf(actor) !== ownerOf(target)) amount += (target.vulnerableBonus || 0) + consumeNextAllyBonus(actor) - (actor.attackDamagePenalty || 0); if(typeof enemy1100AttackBonus==='function')amount+=enemy1100AttackBonus(actor,target); if(typeof challenge2DamageBonus==='function')amount+=challenge2DamageBonus(actor,target,options)||0;
   game.players[side].attacks++;
   // 数値軽減を適用した後、攻撃を完全に防ぐ効果がなければ最低10ダメージを保証する。
-  const completelyBlocked = (target.immuneTurn === game.turn || target.shieldTurn === game.turn) && ownerOf(actor) !== ownerOf(target) || (target.nextBarrier || 0) > 0 || (target.nextCommercialBarrier || 0) > 0;
+  const completelyBlocked = (target.immuneTurn === game.turn || target.shieldTurn === game.turn) && ownerOf(actor) !== ownerOf(target) || (target.nextBarrier || 0) > 0 || (target.nextCommercialBarrier || 0) > 0 || (ownerOf(actor) !== ownerOf(target) && isNonHuman(actor) && game.nonHumanGuardTurn?.[ownerOf(target)] === game.turn);
   amount = applyDefencesSync(actor, target, amount, options.name || '攻撃');
   if (typeof sourceDamageReduce === 'function') amount = sourceDamageReduce(actor, target, amount) || 0;
   if(typeof enemy1100DamageReduce==='function')amount=enemy1100DamageReduce(actor,target,amount); if(typeof challenge2DamageReduce==='function')amount=challenge2DamageReduce(actor,target,amount);
@@ -557,6 +636,7 @@ async function damage(actor, target, power, bonusTrue = 0, options = {}) {
     log(`確定10保証：${target.name}への軽減後ダメージ${amount} → 10（完全無効化以外では残る）`);
     amount = 10;
   }
+  amount = applyReflectMirror(actor, target, amount);
   if (target.hp <= 0) return 0;
   let before = target.hp; updateHp(target, -amount); if(ownerOf(actor)!==ownerOf(target))target.lastHitTurn=game.turn;
   log(`${actor.name}「${options.name || '攻撃'}」→ ${target.name}：${amount}ダメージ（${before}→${target.hp}）`);
@@ -725,6 +805,16 @@ function aiSkillScore(actor,skill,side,target,diff){
  if(id===1226&&foes.length>=2)v+=35;
  if(id===1227&&target?.combustion)v+=50;
  if(id===1234&&game.players[side].attacks>0)v+=35;
+ if(['どろぬま','みんなのためなら','ぎたい','からっかぜ','そうぞう','ヒトじゃないからわかること','しつじのつとめ','マジックミラー'].includes(skill.name)){v+=32;
+  if(skill.name==='どろぬま'&&foes.length<2)v-=200;
+  if(skill.name==='そうぞう'){const slots=fieldSlots(side),si=slots.findIndex(x=>x&&x.uid===actor.uid);if(si!==0&&si!==2)v-=200;}
+  if(skill.name==='ヒトじゃないからわかること'&&!foes.some(x=>isNonHuman(x)))v-=200;
+  if(skill.name==='しつじのつとめ'){const slots=fieldSlots(side),si=slots.findIndex(x=>x&&x.uid===actor.uid);const nb=si>0&&slots[si-1]?slots[si-1]:(si>=0&&si<2?slots[si+1]:null);if(!nb)v-=200;else if(nb.hp>nb.maxHp*0.2)v-=18;}
+  if((skill.name==='みんなのためなら'||skill.name==='しつじのつとめ')&&actor.guardBody&&game.turn<=actor.guardBody.untilTurn)v-=60;
+  if(skill.name==='からっかぜ'&&actor.reflectNext&&game.turn<=actor.reflectNext.untilTurn)v-=60;
+  if(skill.name==='マジックミラー'&&actor.magicMirror&&game.turn<=actor.magicMirror.untilTurn)v-=60;
+ }
+ if(skill.name==='「食事」として見るまものがく')v+=[...field(0),...field(1)].some(x=>x.hp>0&&isNonHuman(x)&&ownerOf(x)!==side)?45:-200;
  const pay=getPayment(side,skill);v-=Math.max(0,(pay?.length||0)-1)*3;
  if(diff==='hard'&&target&&ownerOf(target)!==side)v+=aiThreatScore(target)*.08;
  return v
@@ -994,6 +1084,7 @@ async function takeAiAction() {
    targ=chosen?chosen.type:'enemy';pool=targ==='ally'?field(1):targ==='self'?[h]:targ==='any'?[...field(0),...field(1)]:field(0);
    t=chosen?chosen.target:aiTarget(h,'enemy',pool,diff);
   }
+  if (t && h.doronuma && game.turn <= h.doronuma.untilTurn && (!chosen || isAttackSkill(chosen.s))) { const fixed = unitByUid(h.doronuma.targetUid); if (fixed && !declareUntargetable(fixed)) t = fixed; }
   if (t && (attackBannedAgainst(h, t.uid) || declareUntargetable(t))) { const alt = field(0).filter(f => !attackBannedAgainst(h, f.uid) && !declareUntargetable(f)).sort((a, b) => a.hp - b.hp)[0]; if (alt) t = alt; }
   if (!t && targ !== 'none') { chosen = null; t = field(0)[0] }
   if (!chosen && !t) { log(`${h.name}は対象がいないためパス`); endAction(h); return }
@@ -1067,7 +1158,7 @@ function activateTrait(h) { if (!game || !h || h.hp <= 0 || !selectableTrait(h) 
 function endAction(h) {
   if (!game || game.phase === 'ended') { render(); persist(); return } h.acted = true;
   // かかえこみは吸った敵の攻撃行動が終わったら終了する（多段・全体でもその行動中は吸い続ける）。
-  for (const p of game.players) for (const x of p.team) if (x.kakaekomi?.attackerUid === h.uid) clearKakaekomi(x, '攻撃を受け止めて終了した'); h.actionNameCursor = (game.actionNameCharLog || []).length; if (typeof sourceOnEndAction === 'function') sourceOnEndAction(h);
+  for (const p of game.players) for (const x of p.team) if (x.kakaekomi?.attackerUid === h.uid) clearKakaekomi(x, '攻撃を受け止めて終了した'); for (const p of game.players) for (const x of p.team) if (x.guardBody?.attackerUid === h.uid) { log(`${x.guardBody.kind === 'shitsuji' ? 'しつじのつとめ' : 'みんなのためなら'}：${x.name}の身代わりは攻撃を受け止めて終了した`); x.guardBody = null; } h.actionNameCursor = (game.actionNameCharLog || []).length; if (typeof sourceOnEndAction === 'function') sourceOnEndAction(h);
   if (h.marks > 0) { if(Array.isArray(h.c2Marks)&&h.c2Marks.length)challenge2Burst(h); else burst(h); }
   game.currentSkillSpecial = []; game.currentSkillActorUid = null;
   clearActionBans(h); // 次の行動1回分の制限（技封印・攻撃不可）はこの行動で消費
@@ -1207,9 +1298,9 @@ function officialTraitTurnStart() {
   for (let side = 0; side < 2; side++)for (const h of field(side)) if (traitNameOf(h) === 'こどものえがお') for (const x of field(side)) if (x.uid !== h.uid && x.maxHp < h.maxHp) heal(x, 10)
 }
 function officialTraitAtAction(h) { if (!h || h.hp <= 0 || h.variableBanTrait) return; const tn = traitNameOf(h); if (tn === 'ラッキー！') { const pool = field(1 - ownerOf(h)); if (pool.length) { const t = pool[rand(pool.length)]; directDamage(h, t, 10, `とくせい：${h.name}「ラッキー！」`, false) } } }
-function isAttackSkill(skill) { const d = String(skill?.desc || ''); return /\d+\s*ダメージ|\]ダメージ|を敵に与える|HP\s*[-−]\s*\d+|攻撃のダメージ|確定\d+ダメージ/.test(d) || ['damage', 'true_damage'].includes(skill?.effect?.type) }
+function isAttackSkill(skill) { if (skill?.name === 'マジックミラー') return false; const d = String(skill?.desc || ''); return /\d+\s*ダメージ|\]ダメージ|を敵に与える|HP\s*[-−]\s*\d+|攻撃のダメージ|確定\d+ダメージ/.test(d) || ['damage', 'true_damage'].includes(skill?.effect?.type) }
 function skillTargetType(h, skill, index = 0) {
-  const d = String(skill?.desc || ''), name = String(skill?.name || ''); if (name === 'みがわり' || name === 'かかえこみ') return 'self'; if (name === 'ねむりのもり' || name === 'うたたね') return 'none'; if (name === 'おとめのいのり' || name === 'ながいはり') return 'enemy'; if (skill?.sourceId && TARG[skill.sourceId]?.[skill.skillIndex ?? 0]) return TARG[skill.sourceId][skill.skillIndex ?? 0]; if (!skill?.copiedFrom && baseCardId(h) >= 1000 && TARG[baseCardId(h)]?.[index]) return TARG[baseCardId(h)][index];
+  const d = String(skill?.desc || ''), name = String(skill?.name || ''); if (name === 'みがわり' || name === 'かかえこみ' || name === 'みんなのためなら' || name === 'ぎたい' || name === 'からっかぜ' || name === 'そうぞう' || name === 'ヒトじゃないからわかること' || name === 'しつじのつとめ') return 'self'; if (name === 'どろぬま' || name === '「食事」として見るまものがく') return 'none'; if (name === 'マジックミラー') return 'enemy'; if (name === 'ねむりのもり' || name === 'うたたね') return 'none'; if (name === 'おとめのいのり' || name === 'ながいはり') return 'enemy'; if (skill?.sourceId && TARG[skill.sourceId]?.[skill.skillIndex ?? 0]) return TARG[skill.sourceId][skill.skillIndex ?? 0]; if (!skill?.copiedFrom && baseCardId(h) >= 1000 && TARG[baseCardId(h)]?.[index]) return TARG[baseCardId(h)][index];
   if (name === 'なかよくなる') return 'none';
   if (name === 'けっかい') return 'none'; // 味方2人は発動後に選択する
   if (name === 'かがりび' || name === 'てらす') return 'none'; // 敵全体のやみ技への全体効果で対象選択なし
@@ -1239,7 +1330,7 @@ function canAiUseSkill(h, skill, index) { if (isMandatoryDeclareSkill(h, skill))
   if (skill?.momoExtra) return skill.sourceId <= 101 ? canAutoResolveOfficialSkill(skill) : true; if (h.id <= 101) return canAutoResolveOfficialSkill(skill); if (typeof RESTORED_IDS !== 'undefined' && RESTORED_IDS.has(baseCardId(h)) && index === 0) return true; return !!TARG[baseCardId(h)] || skill?.effect?.type !== 'manual' }
 // ===== 手動裁定の自動化（2026-12-17、A:既存機構 / B:選択UI） =====
 // 原文は official_cards_data.js / data.js の desc を正とする。判断事項は CHANGELOG 参照。
-const AUTO_OFFICIAL_SKILLS = new Set(['はりねずみのジレンマ', 'さくしゃの都合', 'ぬすみどり', '「仲間」のけはい', 'ゆめあるき', 'こもり', 'すわりこみ', 'じっけんのきろく', 'とくをつむ', '電子レンジでゆでたまご', 'おそなえもの', 'ねこのおどりば', 'なつまつり', 'じゆうけんきゅう', 'かんさつにっき', 'むしくいどんぐり', 'めもちょう', 'おにほめ！', 'きゃくよせ', 'しりこだま', 'はっぱのうちわ', 'どくをもって', 'しょほうせん', 'ふぶき', 'きょうしむけフォーラム', '4かいきくなら', 'アンコール', 'ぼうけんしん', 'おくりだし', 'くうそうせかい', 'くるみわりにんぎょう', 'なにがでるかな', 'うそつき', 'ひつじがいっぴき', 'おおかみしょうねん', 'フーセンガム', 'ざいこかくにん', 'けいえいじゅつ', 'おいうち', 'かみふぶき', 'とじこみ', 'デッサン', 'リユース', 'かいとり', 'ふなたび', 'むばんそうチェロくみきょく', 'しょうじきもの', 'かんがえごと', 'かじばのばかぢから']);
+const AUTO_OFFICIAL_SKILLS = new Set(['はりねずみのジレンマ', 'さくしゃの都合', 'ぬすみどり', '「仲間」のけはい', 'ゆめあるき', 'こもり', 'すわりこみ', 'じっけんのきろく', 'とくをつむ', '電子レンジでゆでたまご', 'おそなえもの', 'ねこのおどりば', 'なつまつり', 'じゆうけんきゅう', 'かんさつにっき', 'むしくいどんぐり', 'めもちょう', 'おにほめ！', 'きゃくよせ', 'しりこだま', 'はっぱのうちわ', 'どくをもって', 'しょほうせん', 'ふぶき', 'きょうしむけフォーラム', '4かいきくなら', 'アンコール', 'ぼうけんしん', 'おくりだし', 'くうそうせかい', 'くるみわりにんぎょう', 'なにがでるかな', 'うそつき', 'ひつじがいっぴき', 'おおかみしょうねん', 'フーセンガム', 'ざいこかくにん', 'けいえいじゅつ', 'おいうち', 'かみふぶき', 'とじこみ', 'デッサン', 'リユース', 'かいとり', 'ふなたび', 'むばんそうチェロくみきょく', 'しょうじきもの', 'かんがえごと', 'かじばのばかぢから', 'どろぬま', 'みんなのためなら', 'ぎたい', 'からっかぜ', 'そうぞう', 'ヒトじゃないからわかること', 'しつじのつとめ', 'マジックミラー', '「食事」として見るまものがく']);
 // ===== 手順6宣言ステップ（2026-12-18、群1 17件＋アオバ1件） =====
 // 処理順: 状態異常ダメージ → 補助申告 → 超過宣言 → 手順6宣言 → 行動順決定・行動。
 // 補助（かみなりのたねのすばやさ+30、流れる魔力のMP-1等）と超過（賦活醒の
@@ -1648,6 +1739,22 @@ async function applyAutoChoice(prompt, value) {
   const h = unitByUid(prompt.actorUid); if (!h) return false;
   const side = ownerOf(h), ctx = prompt.ctx, p = prompt.params || {};
   switch (prompt.kind) {
+    case 'doronumaTarget': {
+      const ally = unitByUid(value); if (!ally) return false;
+      const foes = field(1 - side).filter(x => x.hp > 0);
+      const shuffledFoes = foes.slice();
+      for (let i = shuffledFoes.length - 1; i > 0; i--) { const j = rand(i + 1); [shuffledFoes[i], shuffledFoes[j]] = [shuffledFoes[j], shuffledFoes[i]]; }
+      const picked = shuffledFoes.slice(0, 2);
+      for (const foe of picked) foe.doronuma = { targetUid: ally.uid, untilTurn: game.turn + 1 };
+      log(`どろぬま：ランダムで選ばれた${picked.map(x => x.name).join('と')}の攻撃は、翌ターン終了まで${ally.name}にのみ当たる`);
+      return false;
+    }
+    case 'mamonoTarget': {
+      const t = unitByUid(value); if (!t || t.hp <= 0) return false;
+      const before = t.hp; updateHp(t, -30);
+      log(`「食事」として見るまものがく：人でない${t.name}のHP ${before} → ${t.hp}`);
+      return false;
+    }
     case 'kakurenboChoice': {
       if (value === 'back') { h.declareUntargetableTurn = game.turn; h.declareUntargetableReason = 'かくれんぼ'; h.immuneTurn = game.turn; log(`かくれんぼ：${h.name}はこのターン敵の攻撃対象にならない（全体攻撃も受けない）`); return false }
       const t = unitByUid(p.targetUid);
@@ -2224,6 +2331,65 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
         if (!pool.length) return false;
         const aiIdx = Math.max(0, pool.findIndex(x => ownerOf(x) !== side && x.buffs.some(b => b.amount > 0 && buffActive(b))));
         return await autoChoice(h, ctx, 'shojikiTarget', 'しょうじきもの', 'ステータスをカード記載の値に戻すキャラクターを選んでください', charOptions(pool), {}, aiIdx);
+      }
+      // --- 手動裁定C群2「身代わり・防御・跳ね返し系」（2026-12-18） ---
+      case 'どろぬま': {
+        const foes = field(1 - side).filter(x => x.hp > 0);
+        if (foes.length < 2) { log('どろぬま：敵がフィールド上に2人以上いないため不発'); return false }
+        const allies = field(side).filter(x => x.hp > 0);
+        if (!allies.length) return false;
+        const aiIdx = allies.indexOf(allies.slice().sort((a, b) => (b.hp + stat(b, 'defense')) - (a.hp + stat(a, 'defense')))[0]);
+        return await autoChoice(h, ctx, 'doronumaTarget', 'どろぬま', 'ランダムな敵2人の攻撃を当てる味方を選んでください', charOptions(allies), {}, aiIdx);
+      }
+      case 'みんなのためなら': {
+        h.guardBody = { kind: 'minna', untilTurn: game.turn + 1, attackerUid: null };
+        log(`${h.name}「みんなのためなら」：次に味方が攻撃を受けたとき、身代わりになる（翌ターン終了まで）`);
+        return false;
+      }
+      case 'しつじのつとめ': {
+        const slots = fieldSlots(side), si = slots.findIndex(x => x && x.uid === h.uid);
+        const neighbor = si > 0 && slots[si - 1] ? slots[si - 1] : (si >= 0 && si < 2 && slots[si + 1] ? slots[si + 1] : null);
+        if (!neighbor) { log('しつじのつとめ：隣にキャラクターがいないため不発'); return false }
+        h.guardBody = { kind: 'shitsuji', untilTurn: game.turn + 1, attackerUid: null, protectUid: neighbor.uid };
+        log(`${h.name}「しつじのつとめ」：${neighbor.name}のHPが最大HPの20%以下になったとき、そのキャラクターが受ける攻撃を身代わりする（翌ターン終了まで）`);
+        return false;
+      }
+      case 'ぎたい': {
+        h.nextBarrier = (h.nextBarrier || 0) + 1;
+        log(`${h.name}「ぎたい」：次に受ける敵の攻撃を防ぐ`);
+        return false;
+      }
+      case 'からっかぜ': {
+        h.reflectNext = { untilTurn: game.turn + 1 };
+        log(`${h.name}「からっかぜ」：次に受ける敵からの攻撃をそのまま跳ね返す（翌ターン終了まで）`);
+        return false;
+      }
+      case 'そうぞう': {
+        const slots = fieldSlots(side), si = slots.findIndex(x => x && x.uid === h.uid);
+        if (si !== 0 && si !== 2) { log('そうぞう：フィールドの端にいないため不発'); return false }
+        const neighbor = si === 0 ? slots[1] : slots[1];
+        h.immuneTurn = game.turn;
+        if (neighbor && neighbor.hp > 0) neighbor.immuneTurn = game.turn;
+        log(`${h.name}「そうぞう」：このターン、${h.name}${neighbor && neighbor.hp > 0 ? 'と隣の' + neighbor.name : ''}への敵からの攻撃を防ぐ`);
+        return false;
+      }
+      case 'ヒトじゃないからわかること': {
+        game.nonHumanGuardTurn = game.nonHumanGuardTurn || [0, 0];
+        game.nonHumanGuardTurn[side] = game.turn + 1;
+        log(`${h.name}「ヒトじゃないからわかること」：次のターン、敵の人でないキャラクターの攻撃を防ぐ`);
+        return false;
+      }
+      case 'マジックミラー': {
+        if (!foeAlive) { log('マジックミラー：対象がいないため不発'); return false }
+        h.magicMirror = { targetUid: target.uid, untilTurn: game.turn + 1 };
+        log(`${h.name}「マジックミラー」：次に受けるダメージ+こうげきを${target.name}に与える（翌ターン終了まで）`);
+        return false;
+      }
+      case '「食事」として見るまものがく': {
+        const pool = [...field(0), ...field(1)].filter(x => x.hp > 0 && isNonHuman(x));
+        if (!pool.length) { log('「食事」として見るまものがく：場に人でないキャラクターがいないため不発'); return false }
+        const aiIdx = Math.max(0, pool.findIndex(x => ownerOf(x) !== side));
+        return await autoChoice(h, ctx, 'mamonoTarget', '「食事」として見るまものがく', 'HP-30する人でないキャラクターを選んでください', charOptions(pool), {}, aiIdx);
       }
     }
   }
