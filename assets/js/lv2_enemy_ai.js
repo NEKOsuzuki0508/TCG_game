@@ -160,7 +160,7 @@
         run: function () { return actNormal(h, t); }});
     });
     battleSkills(h).forEach(function (sk, i) {
-      if (!getPayment(1, sk) || skillExhausted(h, sk, i) || !canAiUseSkill(h, sk, i)) return;
+      if (!getPayment(1, sk, h) || skillExhausted(h, sk, i) || !canAiUseSkill(h, sk, i)) return;
       if (banned && isAttackSkill(sk)) return;
       var cost = sk.cost;
       if (h.id === 1210) { // heal: fielded allies only
@@ -309,7 +309,7 @@
     // 技（燃焼チームは各1技）。MP機会費用 λ=10/コスト を引く。
     const skills = battleSkills(h);
     skills.forEach((s, i) => {
-      const pay = getPayment(side, s);
+      const pay = getPayment(side, s, h);
       if (!pay || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) return;
       if (attackBanned(h) && isAttackSkill(s)) return;
       let mpPenalty = 10 * s.cost;
@@ -465,7 +465,7 @@
 
   function statusSkillPayable(h) {
     const s = battleSkills(h)[0];
-    return s && getPayment(1, s) && !skillExhausted(h, s, 0) && canAiUseSkill(h, s, 0)
+    return s && getPayment(1, s, h) && !skillExhausted(h, s, 0) && canAiUseSkill(h, s, 0)
       && !(attackBanned(h) && isAttackSkill(s));
   }
 
@@ -822,7 +822,7 @@
     const skills = battleSkills(h);
     for (let i = 0; i < skills.length; i++) {
       const s = skills[i];
-      if (!getPayment(side, s) || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) continue;
+      if (!getPayment(side, s, h) || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) continue;
       const effCost = Math.max(0, s.cost + game.players[side].mpMod);
       if (h.id === 1234) { // AoE; taunt redirects every hit onto the taunt
         const prior = attacks0 > 0;
@@ -927,7 +927,7 @@
     const info = {};
     for (const h of alive) {
       const sk = battleSkills(h)[0];
-      info[h.uid] = { def: stat(h, 'defense'), atk: stat(h, 'attack'), pay: !!(sk && getPayment(SIDE, sk)) };
+      info[h.uid] = { def: stat(h, 'defense'), atk: stat(h, 'attack'), pay: !!(sk && getPayment(SIDE, sk, h)) };
     }
     let best = null;
     for (let i = 0; i < alive.length; i++)
@@ -1012,7 +1012,7 @@
     const consider = (score, fn) => { if (!best || score > best.score) best = { score, fn }; };
     if (!attackBanned(h)) for (const t of foes) consider(evalOption(h, null, t, foes), () => actNormal(h, t));
     battleSkills(h).forEach((s, i) => {
-      if (!getPayment(SIDE, s) || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) return;
+      if (!getPayment(SIDE, s, h) || skillExhausted(h, s, i) || !canAiUseSkill(h, s, i)) return;
       if (attackBanned(h) && isAttackSkill(s)) return;
       for (const t of foes) consider(evalOption(h, s, t, foes), () => actSkill(h, i, t));
     });
@@ -1215,7 +1215,7 @@
     const foes = field(0).filter(x => x.hp > 0);
     if (!foes.length) { endAction(h); return; }
     const skill = battleSkills(h)[0];
-    const canSkill = skill && getPayment(1, skill) && !skillExhausted(h, skill, 0)
+    const canSkill = skill && getPayment(1, skill, h) && !skillExhausted(h, skill, 0)
       && !(attackBanned(h) && isAttackSkill(skill)) && !skillBanned(h);
     const cands = [];
     if (!attackBanned(h)) for (const t of foes) cands.push({ kind: 'normal', target: t, score: evalNormal(h, t) });

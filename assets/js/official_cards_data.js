@@ -1450,7 +1450,7 @@ const OFFICIAL_SEED = [
         "special": [
           "風"
         ],
-        "desc": "ほのおカードを使用する敵の攻撃で必要なほのおカードの枚数を2にする",
+        "desc": "3ターンの間、ほのおカードを使用する敵の攻撃で必要なほのおカードの枚数を2にする",
         "target": "enemy",
         "effect": {
           "type": "manual",
@@ -2976,7 +2976,7 @@ const OFFICIAL_SEED = [
         "special": [
           "風"
         ],
-        "desc": "ほのおカードを使用する敵の攻撃で必要なほのおカードの枚数を2にする",
+        "desc": "3ターンの間、ほのおカードを使用する敵の攻撃で必要なほのおカードの枚数を2にする",
         "target": "enemy",
         "effect": {
           "type": "manual",
