@@ -22,7 +22,7 @@ let deckEditTowerStage = 0; // 無限塔デッキ編集中の対象ステージ�
 let deckDraft = null;
 let deckNotice = '';
 function deckRecommended(ids) {
-    const list = buildDeck(ids);
+    const list = buildDeck(ids, deckEditTarget === 'normal' ? deckEditSide : 0);
     return deckToCounts(list);
 }
 function deckToCounts(cards) {
@@ -78,13 +78,13 @@ function buildDeckForSide(side, ids) {
     // チャレンジ中は味方=チャレンジ専用デッキ、敵=編成からの自動作成デッキ。
     // 通常対戦の青/赤デッキはチャレンジに影響しない（逆も同様）。
     if (typeof challengeRunStage !== 'undefined' && Number.isInteger(challengeRunStage)) {
-        if (side === 0 && typeof challengeRunLevel !== 'undefined' && challengeRunLevel === 'tower' && typeof ensureTowerState === 'function') { const towerState = ensureTowerState(); const towerDeck = typeof towerDeckForStage === 'function' ? towerDeckForStage(towerState, challengeRunStage) : towerState.deck; if (validateDeckArray(towerDeck, typeof towerDeckOptions === 'function' ? towerDeckOptions(towerState) : undefined)) return shuffled(towerDeck); return buildDeck(ids); }
-        if (side === 0 && typeof challengeRunLevel !== 'undefined' && challengeRunLevel === 'mutation' && typeof ensureMutationState === 'function') { const mutationState = ensureMutationState(); const mutationDeck = typeof mutationDeckForStage === 'function' ? mutationDeckForStage(mutationState, challengeRunStage) : mutationState.deck; if (validateDeckArray(mutationDeck, typeof mutationDeckOptions === 'function' ? mutationDeckOptions() : undefined)) return shuffled(mutationDeck); return buildDeck(ids); }
+        if (side === 0 && typeof challengeRunLevel !== 'undefined' && challengeRunLevel === 'tower' && typeof ensureTowerState === 'function') { const towerState = ensureTowerState(); const towerDeck = typeof towerDeckForStage === 'function' ? towerDeckForStage(towerState, challengeRunStage) : towerState.deck; if (validateDeckArray(towerDeck, typeof towerDeckOptions === 'function' ? towerDeckOptions(towerState) : undefined)) return shuffled(towerDeck); return buildDeck(ids, side); }
+        if (side === 0 && typeof challengeRunLevel !== 'undefined' && challengeRunLevel === 'mutation' && typeof ensureMutationState === 'function') { const mutationState = ensureMutationState(); const mutationDeck = typeof mutationDeckForStage === 'function' ? mutationDeckForStage(mutationState, challengeRunStage) : mutationState.deck; if (validateDeckArray(mutationDeck, typeof mutationDeckOptions === 'function' ? mutationDeckOptions() : undefined)) return shuffled(mutationDeck); return buildDeck(ids, side); }
         if (side === 0 && !(typeof challengeRunLevel !== 'undefined' && (challengeRunLevel === 'tower' || challengeRunLevel === 'mutation')) && validateDeckArray(challengeDeck)) return shuffled(challengeDeck);
-        return buildDeck(ids);
+        return buildDeck(ids, side);
     }
     if (validateDeckArray(deckSlots[side])) return shuffled(deckSlots[side]);
-    return buildDeck(ids);
+    return buildDeck(ids, side);
 }
 function deckEditFormationIds() {
     // デッキ編集中の対象編成（おすすめ配分・必要カード判定の基準）。
@@ -171,7 +171,7 @@ function importDeckFile(json) {
 }
 function deckTeamRequirements(ids) {
     const specials = [...new Set((ids || []).flatMap(id => HERO_MAP[id]?.skills?.flatMap(s => s.special || []) || []))];
-    if ((ids || []).includes(100) && typeof momoBuildForSide === 'function') for (const side of [0, 1]) { const b = momoBuildForSide(side); const sk = b.skill ? HERO_MAP[b.skill.cardId]?.skills?.[b.skill.skillIndex] : null; for (const sp of sk?.special || []) if (!specials.includes(sp)) specials.push(sp); }
+    if ((ids || []).includes(100) && typeof momoBuildForSide === 'function') for (const side of [deckEditTarget === 'normal' ? deckEditSide : 0]) { const b = momoBuildForSide(side); const sk = b.skill ? HERO_MAP[b.skill.cardId]?.skills?.[b.skill.skillIndex] : null; for (const sp of sk?.special || []) if (!specials.includes(sp)) specials.push(sp); }
     return specials.map(x => x + 'カード');
 }
 function deckItem(name) {

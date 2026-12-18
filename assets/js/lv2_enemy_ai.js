@@ -96,7 +96,7 @@
 
   /* ---------- action: expected-value option scoring ---------- */
   function ctrEstHit(target, power) {
-    var blocked = (target.nextBarrier || 0) > 0 || (target.nextCommercialBarrier || 0) > 0
+    var blocked = ((target.nextBarrier || 0) + (target.nextBarrierHostile || 0)) > 0 || (target.nextCommercialBarrier || 0) > 0
       || target.shieldTurn === game.turn || target.immuneTurn === game.turn;
     if (blocked) return {main: 0, blocked: true};
     var def = stat(target, 'defense');
@@ -264,9 +264,9 @@
     if (t.hp < 60) w += (60 - t.hp) / 60 * 0.5; // 撃破圏
     return w;
   }
-  const blocked = (t) => (t.nextBarrier || 0) > 0 || (t.nextCommercialBarrier || 0) > 0
+  const blocked = (t) => ((t.nextBarrier || 0) + (t.nextBarrierHostile || 0)) > 0 || (t.nextCommercialBarrier || 0) > 0
     || t.shieldTurn === game.turn || t.immuneTurn === game.turn;
-  const poppable = (t) => (t.nextBarrier || 0) > 0 || (t.nextCommercialBarrier || 0) > 0;
+  const poppable = (t) => ((t.nextBarrier || 0) + (t.nextBarrierHostile || 0)) > 0 || (t.nextCommercialBarrier || 0) > 0;
 
   async function action() {
     if (!game || game.phase !== 'acting' || !game.current || waiting) return;
@@ -429,7 +429,7 @@
     if (!t || t.hp <= 0) return { t, dmg: 0, blocked: true };
     if (t.immuneTurn === game.turn || t.shieldTurn === game.turn) return { t, dmg: 0, blocked: true, armor: true };
     if ((t.nextCommercialBarrier || 0) > 0 && !opts.yami) return { t, dmg: 0, blocked: true, barrier: true };
-    if ((t.nextBarrier || 0) > 0) return { t, dmg: 0, blocked: true, barrier: true };
+    if (((t.nextBarrier || 0) + (t.nextBarrierHostile || 0)) > 0) return { t, dmg: 0, blocked: true, barrier: true };
     let amt;
     if (opts.trueDmg) amt = power;
     else { const p = power - (actor.burn || 0) * 10; amt = p <= stat(t, 'defense') ? 10 : p - stat(t, 'defense'); }
@@ -749,7 +749,7 @@
     return { dmg, counter, stripped, killed: st.hp <= 0 };
   }
   function stateOf(t) {
-    return { hp: t.hp, def: stat(t, 'defense'), barrier: t.nextBarrier || 0,
+    return { hp: t.hp, def: stat(t, 'defense'), barrier: (t.nextBarrier || 0) + (t.nextBarrierHostile || 0),
              commercial: t.nextCommercialBarrier || 0, nextHalf: t.nextHalf || 0,
              nextIn: (t.nextIn || []).slice() };
   }
@@ -900,7 +900,7 @@
     }
     for (const h of trio) {
       sc += h.hp * 0.07 + info[h.uid].def * 0.14 + info[h.uid].atk * 0.09;
-      if ((h.nextBarrier || 0) > 0) sc += 17;   // fresh shield: block + Marina +10 farm
+      if (((h.nextBarrier || 0) + (h.nextBarrierHostile || 0)) > 0) sc += 17;   // fresh shield: block + Marina +10 farm
       if (info[h.uid].pay) sc += 11;            // can feed Marina/Iris this turn
       // Death-risk rotation: preserve trait cores, spend Piska/Gilbert HP first.
       const core = [1212, 1215, 1216, 1213].includes(h.id);
@@ -909,7 +909,7 @@
     }
     // Slots: [left, center, right]; center soaks adjacency/center targeting.
     const center = slots[1];
-    if (center) sc += info[center.uid].def * 0.22 + center.hp * 0.045 + ((center.nextBarrier || 0) > 0 ? 6 : 0);
+    if (center) sc += info[center.uid].def * 0.22 + center.hp * 0.045 + (((center.nextBarrier || 0) + (center.nextBarrierHostile || 0)) > 0 ? 6 : 0);
     for (const e of [slots[0], slots[2]]) if (e && (e.id === 1215 || e.id === 1216)) sc += 7; // protect chain/+10 at edge
     if (center && center.id === 1213) sc -= 12; // never center Marina
     return sc;
@@ -948,7 +948,7 @@
   // defense subtraction (minimum 10 when power <= defense).
   function estHit(actor, power, t) {
     if (!t || t.hp <= 0) return 0;
-    if ((t.nextBarrier || 0) > 0 || (t.nextCommercialBarrier || 0) > 0 || t.shieldTurn === game.turn || t.immuneTurn === game.turn) return 0;
+    if (((t.nextBarrier || 0) + (t.nextBarrierHostile || 0)) > 0 || (t.nextCommercialBarrier || 0) > 0 || t.shieldTurn === game.turn || t.immuneTurn === game.turn) return 0;
     const def = stat(t, 'defense');
     let amt = (power <= def ? 10 : power - def) + (actor.attackDamageBonus || 0);
     if ((t.halfDamageUntil || 0) >= game.turn) amt = Math.max(5, Math.ceil(amt / 10) * 5);
@@ -1059,7 +1059,7 @@
   function directValue(actor, target, power, opts = {}) {
     if (!target || target.hp <= 0) return 0;
     if (target.shieldTurn === game.turn || target.immuneTurn === game.turn) return 0;
-    if (((target.nextBarrier || 0) > 0 || (target.nextCommercialBarrier || 0) > 0) && !opts.barrierStripped) {
+    if ((((target.nextBarrier || 0) + (target.nextBarrierHostile || 0)) > 0 || (target.nextCommercialBarrier || 0) > 0) && !opts.barrierStripped) {
       // Attack is blocked but strips the barrier for the next attacker.
       return isConvert(target) ? 6 : 20 + stat(target, 'attack') * 0.12;
     }
@@ -1246,7 +1246,7 @@
     if (h.id === 1200) v += 12;
     // Death-risk rotation: bench traits (all but フランカ) keep working and
     // ヴェロニカ heals the bench, so a wounded core piece is worth resting.
-    const shielded = (h.nextBarrier || 0) > 0;
+    const shielded = ((h.nextBarrier || 0) + (h.nextBarrierHostile || 0)) > 0;
     const risk = Math.max(0, (ROTATE_HP - h.hp) / ROTATE_HP) * (shielded ? 0.45 : 1);
     v -= risk * (TRAIT_LOSS[h.id] || 60);
     if (ctx.prev.includes(h.uid)) v += 6;                     // mild continuity

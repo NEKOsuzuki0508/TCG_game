@@ -19,7 +19,7 @@ function challenge2FixedDamageBonus(actor,target,amount,reason,includeAdel=true)
   return amount;
 }
 function c2HealTeam(side,n){for(const x of game.players[side].team)if(x.hp>0)heal(x,n)}
-function c2ShieldTeam(side){for(const x of game.players[side].team)if(x.hp>0)x.nextBarrier=(x.nextBarrier||0)+1}
+function c2ShieldTeam(side){for(const x of game.players[side].team)if(x.hp>0)x.nextBarrierHostile=(x.nextBarrierHostile||0)+1}
 function c2GiveBurn(target,damage=15){
   if(!target||target.hp<=0||target.combustion)return false;
   target.combustion=1;target.combustionDamage=damage;

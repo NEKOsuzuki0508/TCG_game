@@ -252,7 +252,7 @@ function mutationApplyBattleScaling() {
     h.baseA += s.attack;
     h.baseD += s.defense;
     h.baseS += s.speed;
-    if (rule.key === 'shield') h.nextBarrier = (h.nextBarrier || 0) + 1;
+    if (rule.key === 'shield') h.nextBarrierHostile = (h.nextBarrierHostile || 0) + 1;
     if (rule.key === 'attack') h.baseA = Math.round(h.baseA * 1.1);
     if (rule.key === 'ace' && h.id === def.aceId) {
       h.hp = Math.max(1, Math.round(h.hp * 1.2));

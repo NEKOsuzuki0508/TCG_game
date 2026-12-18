@@ -282,7 +282,7 @@ function enemy1100StartMatch() {
     for(let side=0;side<2;side++){
         const team=game.players[side].team;
         if(team.some(h=>[1100,1108,1114,1120,1126,1132].includes(baseCardId(h))))
-            for(const h of team)h.nextBarrier=(h.nextBarrier||0)+1;
+            for(const h of team)h.nextBarrierHostile=(h.nextBarrierHostile||0)+1;
         if(team.some(h=>[1102,1112,1118].includes(baseCardId(h))))
             for(const h of team)h.halfDamageUntil=2;
         if(team.some(h=>baseCardId(h)===1130))

@@ -55,7 +55,7 @@ let PUBLIC_CARDS = [];
 function syncCardDatabase() { let baseline = CARD_DATA.filter(c => !c.userAdded); const baselineIds = new Set(baseline.map(x => x.id)); for (let c of PUBLIC_CARDS) { if (!baselineIds.has(c.id)) { baseline.push({ ...c, userAdded: true, publicApproved: true }); baselineIds.add(c.id) } } for (let c of USER_CARDS) { if (baselineIds.has(c.id)) continue; baseline.push({ ...c, userAdded: true }); baselineIds.add(c.id) } CARD_DATA = baseline.sort((a, b) => a.id - b.id); if (typeof HERO_MAP !== 'undefined') { for (let id of Object.keys(HERO_MAP)) delete HERO_MAP[id]; for (let c of CARD_DATA) HERO_MAP[c.id] = c } }
 syncCardDatabase();
 const rizuCard = CARD_DATA.find(c => c.id === 91), rizuHow = rizuCard?.skills?.find(s => s.name === 'りようほう');
-if (rizuHow) rizuHow.desc = '手札の任意のカード1枚を捨て、そのカード種別の効果を使う。1〜3MPカード：敵1人にMP×10の確定ダメージ。属性カード：ほのお＝やけど、葉っぱ＝次の攻撃を防ぐ、水＝味方HP+10／敵HP-10＋次の行動順まで炎効果を封じる、やみ＝攻撃+10＋次の行動順まで技・とくせいを封じる、風＝次の行動を必ず成功、どく＝どく、ひかり＝行動順を発動者の次の行動直前へ移動。補助カード：カード記載の効果（この技で使った補助カードは1ターン1枚制限に数えない）。対象が必要な効果は対象を選ぶ。';
+if (rizuHow) rizuHow.desc = '手札の任意のカード1枚を捨て、そのカード種別の効果を使う。1〜3MPカード：敵1人にMP×10の確定ダメージ。属性カード：ほのお＝やけど、葉っぱ＝次の攻撃を防ぐ、水＝味方HP+10／敵HP-10＋次の行動順まで炎効果を封じる、やみ＝攻撃+10＋次の行動順まで技・とくせいを封じる、風＝次の行動を必ず成功、どく＝どく、ひかり＝行動順を発動者の次の行動直前へ移動。補助カード：カード記載の効果（この技で使った補助カードは1ターン1枚制限に数えない。ヒメアオホノカだけは捨てずに場に残る）。超過機構：味方1人に超排撃／吸転換／賦活醒のいずれか＋共通効果。対象が必要な効果は対象を選ぶ。';
 let managePanel = 'list', editingCard = null, manageNotice = '', manageSearch = '', pasteDraft = '';
 const SAFE_HTML_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 function safeHTML(s) { return String(s ?? '').replace(/[&<>"']/g, t => SAFE_HTML_MAP[t]) }
