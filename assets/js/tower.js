@@ -100,9 +100,15 @@ function towerNextMilestone(clearedCycles) {
   return towerMilestone(cycle);
 }
 
-function towerDefaultState() {
+// 無限塔・変異塔で共通の塔状態（進行・HABS育成・編成/デッキ・エース・選択報酬）。
+// 保存形式は両塔で同一で、差分はデッキ緩和条件と旧形式への二重書き条件のみ。
+function towerLikeDefaultState() {
   return { cycle: 1, stage: 0, clearedCycles: 0, bestCycle: 1, bestStage: 0, pointsTotal: 0, alloc: { H: 0, A: 0, B: 0, S: 0 }, formation: null, deck: null, formationsByStage: [null, null, null, null, null, null], decksByStage: [null, null, null, null, null, null], aceId: null, choiceRewards: [], initialized: false };
 }
+function towerDefaultState() { return towerLikeDefaultState(); }
+function habsAllocated(state) { return state.alloc.H + state.alloc.A + state.alloc.B + state.alloc.S; }
+function choiceRewardCount(state, kind) { return (state.choiceRewards || []).filter(e => e.choice === kind).length; }
+function towerLikeProgressScore(s) { return s.clearedCycles * 100000 + s.cycle * 100 + s.stage; }
 function towerValidFormationArray(ids) {
   return Array.isArray(ids) && ids.length === 6 && new Set(ids).size === 6 && ids.every(id => Number.isSafeInteger(id) && HERO_MAP[id]);
 }
@@ -112,8 +118,8 @@ function towerSyncLegacy(state) {
   if (state.clearedCycles >= 13 && Array.isArray(state.decksByStage?.[state.stage])) state.deck = state.decksByStage[state.stage].slice();
   return state;
 }
-function cleanTowerState(raw) {
-  const d = towerDefaultState();
+function cleanTowerLikeState(raw, deckOptionsFor, syncLegacy) {
+  const d = towerLikeDefaultState();
   if (!raw || typeof raw !== 'object') return d;
   const int = (v, min, max, fb) => Number.isSafeInteger(v) && v >= min && v <= max ? v : fb;
   d.cycle = int(raw.cycle, 1, 9999, 1);
@@ -124,10 +130,10 @@ function cleanTowerState(raw) {
   d.bestStage = int(raw.bestStage, 0, 5, d.stage);
   d.pointsTotal = int(raw.pointsTotal, 0, 1000000, 0);
   for (const k of ['H', 'A', 'B', 'S']) d.alloc[k] = int(raw.alloc?.[k], 0, 1000000, 0);
-  const allocated = d.alloc.H + d.alloc.A + d.alloc.B + d.alloc.S;
+  const allocated = habsAllocated(d);
   if (allocated > d.pointsTotal) d.pointsTotal = allocated;
   if (towerValidFormationArray(raw.formation)) d.formation = raw.formation.slice();
-  const deckOptions = towerDeckOptions(d);
+  const deckOptions = deckOptionsFor(d);
   if (typeof validateDeckArray === 'function' && validateDeckArray(raw.deck, deckOptions)) d.deck = raw.deck.slice();
   if (Array.isArray(raw.formationsByStage)) for (let i = 0; i < 6; i++) if (towerValidFormationArray(raw.formationsByStage[i])) d.formationsByStage[i] = raw.formationsByStage[i].slice();
   if (Array.isArray(raw.decksByStage) && typeof validateDeckArray === 'function') for (let i = 0; i < 6; i++) if (validateDeckArray(raw.decksByStage[i], deckOptions)) d.decksByStage[i] = raw.decksByStage[i].slice();
@@ -141,17 +147,20 @@ function cleanTowerState(raw) {
     d.choiceRewards.sort((a, b) => a.cycle - b.cycle);
   }
   d.initialized = raw.initialized === true;
-  return towerSyncLegacy(d);
+  return syncLegacy(d);
 }
-function getTowerState() {
-  try { return cleanTowerState(JSON.parse(localStorage.getItem(TOWER_STORAGE_KEY) || 'null')); }
-  catch (_) { return towerDefaultState(); }
+function cleanTowerState(raw) { return cleanTowerLikeState(raw, towerDeckOptions, towerSyncLegacy); }
+function getTowerLikeState(key, clean, defaultState) {
+  try { return clean(readJsonStorage(key)); }
+  catch (_) { return defaultState(); }
 }
-function writeTowerStateLocal(state) {
-  const clean = cleanTowerState(state);
-  try { localStorage.setItem(TOWER_STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
-  return clean;
+function writeTowerLikeStateLocal(key, clean, state) {
+  const cleaned = clean(state);
+  writeJsonStorage(key, cleaned);
+  return cleaned;
 }
+function getTowerState() { return getTowerLikeState(TOWER_STORAGE_KEY, cleanTowerState, towerDefaultState); }
+function writeTowerStateLocal(state) { return writeTowerLikeStateLocal(TOWER_STORAGE_KEY, cleanTowerState, state); }
 function saveTowerState(state) {
   const clean = writeTowerStateLocal(state);
   queueTowerCloudSave(clean);
@@ -172,10 +181,10 @@ function towerUnlocked() {
   const done = getChallenge2Progress().completed;
   return CHALLENGE2_ORDER.every((_, i) => done.includes(i));
 }
-function towerAllocated(state) { return state.alloc.H + state.alloc.A + state.alloc.B + state.alloc.S; }
+function towerAllocated(state) { return habsAllocated(state); }
 function towerUnspent(state) { return Math.max(0, state.pointsTotal - towerAllocated(state)); }
 // --- 節目報酬の派生判定（clearedCycles と選択履歴から導出。保存追加は選択履歴のみ） ---
-function towerChoiceCount(state, kind) { return (state.choiceRewards || []).filter(e => e.choice === kind).length; }
+function towerChoiceCount(state, kind) { return choiceRewardCount(state, kind); }
 function towerFreeRespec(state) { return state.clearedCycles >= 6; }
 function towerStageFormationsUnlocked(state) { return state.clearedCycles >= 7; }
 function towerDefeatCap(state) { return (state.clearedCycles >= 8 ? 5 : TOWER_REWARD_DEFEAT_CAP) + towerChoiceCount(state, 'defeatCap'); }
@@ -390,14 +399,14 @@ function towerStartBattle(cycle, stage) {
   saveConfig();
 }
 // --- クラウド同期（既存 challenge-progress API を challengeId='tower' で利用） ---
-let towerCloudRevision = null, towerCloudReady = false, towerCloudQueue = Promise.resolve();
-function towerProgressScore(s) { return s.clearedCycles * 100000 + s.cycle * 100 + s.stage; }
+const towerCloud = makeCloudSync('tower', '無限塔進行状況');
+function towerProgressScore(s) { return towerLikeProgressScore(s); }
 async function syncTowerFromCloud() {
   if (!accountUser || typeof accountGetChallengeProgress !== 'function') return;
-  towerCloudReady = false;
+  towerCloud.ready = false;
   try {
     const remote = await accountGetChallengeProgress('tower');
-    towerCloudRevision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
+    towerCloud.revision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
     const local = ensureTowerState();
     if (remote.data && typeof remote.data === 'object') {
       const remoteState = cleanTowerState(remote.data);
@@ -405,46 +414,26 @@ async function syncTowerFromCloud() {
       if (towerProgressScore(remoteState) >= towerProgressScore(local)) {
         writeTowerStateLocal(remoteState);
       } else {
-        const saved = await accountSaveChallengeProgress('tower', local, towerCloudRevision);
-        towerCloudRevision = saved.revision;
+        const saved = await accountSaveChallengeProgress('tower', local, towerCloud.revision);
+        towerCloud.revision = saved.revision;
       }
     } else if (local.clearedCycles > 0 || local.cycle > 1 || local.stage > 0 || local.pointsTotal > 0) {
-      const saved = await accountSaveChallengeProgress('tower', local, towerCloudRevision);
-      towerCloudRevision = saved.revision;
+      const saved = await accountSaveChallengeProgress('tower', local, towerCloud.revision);
+      towerCloud.revision = saved.revision;
     }
-    towerCloudReady = true;
+    towerCloud.ready = true;
   } catch (error) {
-    towerCloudReady = false;
+    towerCloud.ready = false;
     console.warn('無限塔進行状況のクラウド取得に失敗しました。', error);
     if (typeof accountNotice !== 'undefined') accountNotice = '無限塔進行状況をクラウドから取得できませんでした：' + error.message;
   }
 }
 function queueTowerCloudSave(state) {
-  if (!accountUser || !towerCloudReady || typeof accountSaveChallengeProgress !== 'function') return;
-  const snapshot = cleanTowerState(state);
-  towerCloudQueue = towerCloudQueue.then(async () => {
-    try {
-      if (towerCloudRevision === null) {
-        const current = await accountGetChallengeProgress('tower');
-        towerCloudRevision = current.revision || 0;
-      }
-      try {
-        const saved = await accountSaveChallengeProgress('tower', snapshot, towerCloudRevision);
-        towerCloudRevision = saved.revision;
-      } catch (error) {
-        if (error.status !== 409) throw error;
-        const latest = await accountGetChallengeProgress('tower');
-        towerCloudRevision = latest.revision || 0;
-        const latestState = cleanTowerState(latest.data);
-        const merged = towerProgressScore(snapshot) >= towerProgressScore(latestState) ? snapshot : latestState;
-        writeTowerStateLocal(merged);
-        const saved = await accountSaveChallengeProgress('tower', merged, towerCloudRevision);
-        towerCloudRevision = saved.revision;
-      }
-    } catch (error) {
-      console.warn('無限塔進行状況のクラウド保存に失敗しました。', error);
-      if (typeof accountNotice !== 'undefined') accountNotice = '無限塔進行状況をクラウドに保存できませんでした：' + error.message;
-    }
+  queueCloudSave(towerCloud, cleanTowerState(state), (snapshot, latest) => {
+    const latestState = cleanTowerState(latest.data);
+    const merged = towerProgressScore(snapshot) >= towerProgressScore(latestState) ? snapshot : latestState;
+    writeTowerStateLocal(merged);
+    return merged;
   });
 }
 // --- UI ---

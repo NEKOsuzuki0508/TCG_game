@@ -108,11 +108,11 @@ function cleanDailyState(raw) {
   return state;
 }
 function writeDailyStateLocal(state) {
-  try { localStorage.setItem(DAILY_STORAGE_KEY, JSON.stringify(state)) } catch (_) { }
+  writeJsonStorage(DAILY_STORAGE_KEY, state);
 }
 function ensureDailyState() {
   let state;
-  try { state = cleanDailyState(JSON.parse(localStorage.getItem(DAILY_STORAGE_KEY) || 'null')) }
+  try { state = cleanDailyState(readJsonStorage(DAILY_STORAGE_KEY)) }
   catch (_) { state = cleanDailyState(null) }
   const today = dailyToday();
   if (state.date !== today) {
@@ -190,11 +190,11 @@ function dailyOnBattleEnd(winner) {
 }
 
 // --- クラウド同期（既存 challenge-progress API を challengeId='daily' で利用） ---
-let dailyCloudRevision = null, dailyCloudReady = false, dailyCloudQueue = Promise.resolve();
+const dailyCloud = makeCloudSync('daily', 'デイリーミッション記録', false);
 function dailyMergeStates(a, b) {
   // 累計達成数が多い方を土台にし、同日なら進捗・達成をマージする。
   const [base, other] = a.totalDone >= b.totalDone ? [a, b] : [b, a];
-  const merged = cleanDailyState(JSON.parse(JSON.stringify(base)));
+  const merged = cleanDailyState(cloneJson(base));
   merged.bestStreak = Math.max(a.bestStreak, b.bestStreak);
   merged.allClearDays = Math.max(a.allClearDays, b.allClearDays);
   if (a.date === b.date && a.date === merged.date) {
@@ -206,52 +206,33 @@ function dailyMergeStates(a, b) {
 }
 async function syncDailyFromCloud() {
   if (!accountUser || typeof accountGetChallengeProgress !== 'function') return;
-  dailyCloudReady = false;
+  dailyCloud.ready = false;
   try {
     const remote = await accountGetChallengeProgress('daily');
-    dailyCloudRevision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
+    dailyCloud.revision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
     const local = ensureDailyState();
     if (remote.data && typeof remote.data === 'object') {
       const merged = dailyMergeStates(local, cleanDailyState(remote.data));
       writeDailyStateLocal(merged);
       if (JSON.stringify(merged) !== JSON.stringify(cleanDailyState(remote.data))) {
-        const saved = await accountSaveChallengeProgress('daily', merged, dailyCloudRevision);
-        dailyCloudRevision = saved.revision;
+        const saved = await accountSaveChallengeProgress('daily', merged, dailyCloud.revision);
+        dailyCloud.revision = saved.revision;
       }
     } else if (local.totalDone > 0) {
-      const saved = await accountSaveChallengeProgress('daily', local, dailyCloudRevision);
-      dailyCloudRevision = saved.revision;
+      const saved = await accountSaveChallengeProgress('daily', local, dailyCloud.revision);
+      dailyCloud.revision = saved.revision;
     }
-    dailyCloudReady = true;
+    dailyCloud.ready = true;
   } catch (error) {
-    dailyCloudReady = false;
+    dailyCloud.ready = false;
     console.warn('デイリーミッション記録のクラウド取得に失敗しました。', error);
   }
 }
 function queueDailyCloudSave(state) {
-  if (!accountUser || !dailyCloudReady || typeof accountSaveChallengeProgress !== 'function') return;
-  const snapshot = cleanDailyState(JSON.parse(JSON.stringify(state)));
-  dailyCloudQueue = dailyCloudQueue.then(async () => {
-    try {
-      if (dailyCloudRevision === null) {
-        const current = await accountGetChallengeProgress('daily');
-        dailyCloudRevision = current.revision || 0;
-      }
-      try {
-        const saved = await accountSaveChallengeProgress('daily', snapshot, dailyCloudRevision);
-        dailyCloudRevision = saved.revision;
-      } catch (error) {
-        if (error.status !== 409) throw error;
-        const latest = await accountGetChallengeProgress('daily');
-        dailyCloudRevision = latest.revision || 0;
-        const merged = dailyMergeStates(snapshot, cleanDailyState(latest.data));
-        writeDailyStateLocal(merged);
-        const saved = await accountSaveChallengeProgress('daily', merged, dailyCloudRevision);
-        dailyCloudRevision = saved.revision;
-      }
-    } catch (error) {
-      console.warn('デイリーミッション記録のクラウド保存に失敗しました。', error);
-    }
+  queueCloudSave(dailyCloud, cleanDailyState(cloneJson(state)), (snapshot, latest) => {
+    const merged = dailyMergeStates(snapshot, cleanDailyState(latest.data));
+    writeDailyStateLocal(merged);
+    return merged;
   });
 }
 

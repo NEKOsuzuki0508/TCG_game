@@ -45,13 +45,13 @@ function saveFormations() {
 }
 function initializeFormations() {
     try {
-        let local = JSON.parse(localStorage.getItem(PRESET_STORAGE_KEY) || 'null');
+        let local = readJsonStorage(PRESET_STORAGE_KEY);
         savedFormations = normalizePresets(Array.isArray(local) ? local : (local?.formations || []));
     } catch (e) { console.warn('保存編成の読込失敗', e); savedFormations = []; presetNotice = '保存編成を読み込めませんでした。JSONバックアップから復元してください。' }
     try {
-        let s = JSON.parse(localStorage.getItem(CLOUD_SETTINGS_KEY) || 'null');
+        let s = readJsonStorage(CLOUD_SETTINGS_KEY);
         if (s && typeof s === 'object') cloudSettings = { owner: String(s.owner || ''), repo: String(s.repo || ''), branch: String(s.branch || 'main'), path: String(s.path || 'data/tcg-formations.json') };
-        let synced = JSON.parse(localStorage.getItem(CLOUD_SYNC_KEY) || 'null'); if (synced && typeof synced.key === 'string' && (typeof synced.sha === 'string' || synced.sha === null)) cloudLastSync = synced;
+        let synced = readJsonStorage(CLOUD_SYNC_KEY); if (synced && typeof synced.key === 'string' && (typeof synced.sha === 'string' || synced.sha === null)) cloudLastSync = synced;
     } catch (e) { console.warn('同期設定を読めません', e) }
 }
 function currentPresetNames() { return savedFormations.slice().sort((a, b) => b.updatedAt - a.updatedAt) }
@@ -119,7 +119,7 @@ function captureCloudSettings() {
     if (!/^[a-zA-Z0-9_./-]{1,120}$/.test(s.branch) || s.branch.startsWith('/') || s.branch.includes('..')) throw Error('ブランチ名が不正です');
     if (!/^[a-zA-Z0-9_./-]{1,180}\.json$/.test(s.path) || s.path.startsWith('/') || s.path.split('/').some(x => !x || x === '.' || x === '..')) throw Error('保存先は例: data/tcg-formations.json と入力してください');
     cloudSettings = s;
-    try { localStorage.setItem(CLOUD_SETTINGS_KEY, JSON.stringify(s)) } catch (e) { }
+    writeJsonStorage(CLOUD_SETTINGS_KEY, s);
     return s;
 }
 function cloudKey(s) { return `${s.owner.toLowerCase()}/${s.repo.toLowerCase()}@${s.branch}:${s.path}` }
@@ -134,7 +134,7 @@ async function readGithubFile(s, token) {
     let json = await resp.json(); if (json.type !== 'file' || typeof json.content !== 'string' || !json.sha) throw Error('GitHub上のファイルを読み取れません。1MB以下のJSONファイルを指定してください');
     return { sha: json.sha, text: decodeGithubContent(json.content) };
 }
-function recordCloudSha(s, sha) { cloudLastSync = { key: cloudKey(s), sha }; try { localStorage.setItem(CLOUD_SYNC_KEY, JSON.stringify(cloudLastSync)) } catch (e) { } }
+function recordCloudSha(s, sha) { cloudLastSync = { key: cloudKey(s), sha }; writeJsonStorage(CLOUD_SYNC_KEY, cloudLastSync); }
 async function performGithubSync(action) {
     if (cloudBusy) return;
     let s = captureCloudSettings();

@@ -56,11 +56,11 @@ function validateDeckArray(data, options) {
 }
 function initDeckBuilder() {
     try {
-        const saved = JSON.parse(localStorage.getItem(DECK_STORAGE_KEY) || 'null');
+        const saved = readJsonStorage(DECK_STORAGE_KEY);
         if (Array.isArray(saved) && saved.length === 2) { deckSlots = saved.map(x => validateDeckArray(x) ? x.slice() : null) }
     } catch (e) { console.warn('デッキ保存の読み込み失敗', e) }
     try {
-        const savedChallenge = JSON.parse(localStorage.getItem(CHALLENGE_DECK_STORAGE_KEY) || 'null');
+        const savedChallenge = readJsonStorage(CHALLENGE_DECK_STORAGE_KEY);
         if (savedChallenge && savedChallenge.initialized) {
             challengeDeck = validateDeckArray(savedChallenge.deck) ? savedChallenge.deck.slice() : null;
         } else {

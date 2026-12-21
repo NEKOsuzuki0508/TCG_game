@@ -194,7 +194,7 @@ function sourceEndRound() {
 }
 function sourceManualSkill(h, i, target) {
     const sk = HERO_MAP[baseCardId(h)].skills[i];
-    game.manualPending = { actorUid: h.uid, skillName: sk.name, description: sk.desc, targetUid: target?.uid || h.uid, consumeAction: true };
+    setManualPending(h, sk, target?.uid || h.uid);
     log(`${h.name}「${sk.name}」：手動裁定をお願いします`);
     return true;
 }

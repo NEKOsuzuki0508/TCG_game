@@ -82,9 +82,7 @@ let mutationCoefMapping = null; // 較正測定用（係数の適用式比較）
 let mutationRuleOverride = null; // 較正測定用（変異ルール強さ比較）。通常プレイではnullのまま
 let mutationDraft = null, mutationDraftStage = null, mutationFormationStage = null, mutationQuery = '', mutationPoolFilter = 'all';
 
-function mutationDefaultState() {
-  return { cycle: 1, stage: 0, clearedCycles: 0, bestCycle: 1, bestStage: 0, pointsTotal: 0, alloc: { H: 0, A: 0, B: 0, S: 0 }, formation: null, deck: null, formationsByStage: [null, null, null, null, null, null], decksByStage: [null, null, null, null, null, null], aceId: null, choiceRewards: [], initialized: false };
-}
+function mutationDefaultState() { return towerLikeDefaultState(); }
 function mutationDeckOptions() { return { relaxed: true }; } // デッキ緩和は開始時から（変異塔デッキのみ）
 // 旧formation/deckへ「現在フロンティアのステージ編成/デッキ」を二重書きする（旧クライアント互換）。
 function mutationSyncLegacy(state) {
@@ -92,45 +90,9 @@ function mutationSyncLegacy(state) {
   if (Array.isArray(state.decksByStage?.[state.stage])) state.deck = state.decksByStage[state.stage].slice();
   return state;
 }
-function cleanMutationState(raw) {
-  const d = mutationDefaultState();
-  if (!raw || typeof raw !== 'object') return d;
-  const int = (v, min, max, fb) => Number.isSafeInteger(v) && v >= min && v <= max ? v : fb;
-  d.cycle = int(raw.cycle, 1, 9999, 1);
-  d.stage = int(raw.stage, 0, 5, 0);
-  d.clearedCycles = int(raw.clearedCycles, 0, 9999, Math.max(0, d.cycle - 1));
-  if (d.clearedCycles < d.cycle - 1) d.clearedCycles = d.cycle - 1;
-  d.bestCycle = Math.max(d.cycle, int(raw.bestCycle, 1, 9999, d.cycle));
-  d.bestStage = int(raw.bestStage, 0, 5, d.stage);
-  d.pointsTotal = int(raw.pointsTotal, 0, 1000000, 0);
-  for (const k of ['H', 'A', 'B', 'S']) d.alloc[k] = int(raw.alloc?.[k], 0, 1000000, 0);
-  const allocated = d.alloc.H + d.alloc.A + d.alloc.B + d.alloc.S;
-  if (allocated > d.pointsTotal) d.pointsTotal = allocated;
-  if (towerValidFormationArray(raw.formation)) d.formation = raw.formation.slice();
-  if (typeof validateDeckArray === 'function' && validateDeckArray(raw.deck, mutationDeckOptions())) d.deck = raw.deck.slice();
-  if (Array.isArray(raw.formationsByStage)) for (let i = 0; i < 6; i++) if (towerValidFormationArray(raw.formationsByStage[i])) d.formationsByStage[i] = raw.formationsByStage[i].slice();
-  if (Array.isArray(raw.decksByStage) && typeof validateDeckArray === 'function') for (let i = 0; i < 6; i++) if (validateDeckArray(raw.decksByStage[i], mutationDeckOptions())) d.decksByStage[i] = raw.decksByStage[i].slice();
-  if (Number.isSafeInteger(raw.aceId) && HERO_MAP[raw.aceId]) d.aceId = raw.aceId;
-  if (Array.isArray(raw.choiceRewards)) {
-    const seen = new Set();
-    for (const entry of raw.choiceRewards.slice(0, 200)) {
-      const cycle = entry?.cycle, choice = entry?.choice;
-      if (Number.isSafeInteger(cycle) && cycle >= 15 && cycle % 5 === 0 && cycle <= d.clearedCycles && TOWER_CHOICE_KINDS.includes(choice) && !seen.has(cycle)) { seen.add(cycle); d.choiceRewards.push({ cycle, choice }); }
-    }
-    d.choiceRewards.sort((a, b) => a.cycle - b.cycle);
-  }
-  d.initialized = raw.initialized === true;
-  return mutationSyncLegacy(d);
-}
-function getMutationState() {
-  try { return cleanMutationState(JSON.parse(localStorage.getItem(MUTATION_STORAGE_KEY) || 'null')); }
-  catch (_) { return mutationDefaultState(); }
-}
-function writeMutationStateLocal(state) {
-  const clean = cleanMutationState(state);
-  try { localStorage.setItem(MUTATION_STORAGE_KEY, JSON.stringify(clean)); } catch (_) {}
-  return clean;
-}
+function cleanMutationState(raw) { return cleanTowerLikeState(raw, () => mutationDeckOptions(), mutationSyncLegacy); }
+function getMutationState() { return getTowerLikeState(MUTATION_STORAGE_KEY, cleanMutationState, mutationDefaultState); }
+function writeMutationStateLocal(state) { return writeTowerLikeStateLocal(MUTATION_STORAGE_KEY, cleanMutationState, state); }
 function saveMutationState(state) {
   const clean = writeMutationStateLocal(state);
   queueMutationCloudSave(clean);
@@ -159,10 +121,10 @@ function ensureMutationState() {
 function mutationUnlocked() {
   return typeof ensureTowerState === 'function' && ensureTowerState().clearedCycles >= MUTATION_UNLOCK_TOWER_CYCLES;
 }
-function mutationAllocated(state) { return state.alloc.H + state.alloc.A + state.alloc.B + state.alloc.S; }
+function mutationAllocated(state) { return habsAllocated(state); }
 function mutationUnspent(state) { return Math.max(0, state.pointsTotal - mutationAllocated(state)); }
 // --- QoL全部入り＋成長連動（エースキャップ・選択報酬・称号） ---
-function mutationChoiceCount(state, kind) { return (state.choiceRewards || []).filter(e => e.choice === kind).length; }
+function mutationChoiceCount(state, kind) { return choiceRewardCount(state, kind); }
 function mutationDefeatCap(state) { return MUTATION_DEFEAT_CAP + mutationChoiceCount(state, 'defeatCap'); }
 function mutationAceCapPoints(state) {
   return (state.clearedCycles >= 14 ? 80 : 40) + mutationChoiceCount(state, 'aceCap') * 20;
@@ -378,60 +340,40 @@ function mutationStartBattle(cycle, stage) {
   saveConfig();
 }
 // --- クラウド同期（既存 challenge-progress API を challengeId='mutation' で利用） ---
-let mutationCloudRevision = null, mutationCloudReady = false, mutationCloudQueue = Promise.resolve();
-function mutationProgressScore(s) { return s.clearedCycles * 100000 + s.cycle * 100 + s.stage; }
+const mutationCloud = makeCloudSync('mutation', '変異塔進行状況');
+function mutationProgressScore(s) { return towerLikeProgressScore(s); }
 async function syncMutationFromCloud() {
   if (!accountUser || typeof accountGetChallengeProgress !== 'function') return;
-  mutationCloudReady = false;
+  mutationCloud.ready = false;
   try {
     const remote = await accountGetChallengeProgress('mutation');
-    mutationCloudRevision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
+    mutationCloud.revision = Number.isSafeInteger(remote.revision) ? remote.revision : 0;
     const local = ensureMutationState();
     if (remote.data && typeof remote.data === 'object') {
       const remoteState = cleanMutationState(remote.data);
       if (mutationProgressScore(remoteState) >= mutationProgressScore(local)) {
         writeMutationStateLocal(remoteState);
       } else {
-        const saved = await accountSaveChallengeProgress('mutation', local, mutationCloudRevision);
-        mutationCloudRevision = saved.revision;
+        const saved = await accountSaveChallengeProgress('mutation', local, mutationCloud.revision);
+        mutationCloud.revision = saved.revision;
       }
     } else if (local.clearedCycles > 0 || local.cycle > 1 || local.stage > 0 || local.pointsTotal > 0) {
-      const saved = await accountSaveChallengeProgress('mutation', local, mutationCloudRevision);
-      mutationCloudRevision = saved.revision;
+      const saved = await accountSaveChallengeProgress('mutation', local, mutationCloud.revision);
+      mutationCloud.revision = saved.revision;
     }
-    mutationCloudReady = true;
+    mutationCloud.ready = true;
   } catch (error) {
-    mutationCloudReady = false;
+    mutationCloud.ready = false;
     console.warn('変異塔進行状況のクラウド取得に失敗しました。', error);
     if (typeof accountNotice !== 'undefined') accountNotice = '変異塔進行状況をクラウドから取得できませんでした：' + error.message;
   }
 }
 function queueMutationCloudSave(state) {
-  if (!accountUser || !mutationCloudReady || typeof accountSaveChallengeProgress !== 'function') return;
-  const snapshot = cleanMutationState(state);
-  mutationCloudQueue = mutationCloudQueue.then(async () => {
-    try {
-      if (mutationCloudRevision === null) {
-        const current = await accountGetChallengeProgress('mutation');
-        mutationCloudRevision = current.revision || 0;
-      }
-      try {
-        const saved = await accountSaveChallengeProgress('mutation', snapshot, mutationCloudRevision);
-        mutationCloudRevision = saved.revision;
-      } catch (error) {
-        if (error.status !== 409) throw error;
-        const latest = await accountGetChallengeProgress('mutation');
-        mutationCloudRevision = latest.revision || 0;
-        const latestState = cleanMutationState(latest.data);
-        const merged = mutationProgressScore(snapshot) >= mutationProgressScore(latestState) ? snapshot : latestState;
-        writeMutationStateLocal(merged);
-        const saved = await accountSaveChallengeProgress('mutation', merged, mutationCloudRevision);
-        mutationCloudRevision = saved.revision;
-      }
-    } catch (error) {
-      console.warn('変異塔進行状況のクラウド保存に失敗しました。', error);
-      if (typeof accountNotice !== 'undefined') accountNotice = '変異塔進行状況をクラウドに保存できませんでした：' + error.message;
-    }
+  queueCloudSave(mutationCloud, cleanMutationState(state), (snapshot, latest) => {
+    const latestState = cleanMutationState(latest.data);
+    const merged = mutationProgressScore(snapshot) >= mutationProgressScore(latestState) ? snapshot : latestState;
+    writeMutationStateLocal(merged);
+    return merged;
   });
 }
 // --- 混成lineup AI ---

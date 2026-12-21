@@ -686,7 +686,7 @@
     let v = base;
     if (t.exceedLiberate && t.exceedLiberate.turn === game.turn) v += 65; // doubled stats: kill now
     if (t.exceedPenaltyTurn === game.turn) v -= 45;                        // stats 0, harmless
-    if (!t.acted && field(opp).some(x => x.uid === t.uid)) v += 20;        // deny its action
+    if (!t.acted && isOnField(t)) v += 20;        // deny its action
     return v;
   }
   function killBonus(opp, t) {
