@@ -924,6 +924,112 @@ function aiSkillScore(actor,skill,side,target,diff){
  return v
 }
 
+
+// ===== みぬき／みらいよち 予測方式（2026-12-21、群5情報系） =====
+// 原文: みぬき4MP「選択した敵のキャラクターが次にどの行動を取るか、
+// 相手プレイヤーに聞く。相手プレイヤーは正直に答えること」、
+// みらいよち3MP「次に指定した敵のキャラクターが行う行動が90%でわかる」。
+// ユーザー提案方式: その時点の盤面でAIが一番選ぶ確率が高い行動を提示する。
+// 通常対戦は通常/hard AIのスコア選択を再現し、チャレンジLv.2・無限塔・
+// 変異塔はステージ専用AIルーチンをドライラン（盤面スナップショット上で
+// actSkill/actNormal/endActionを捕捉）して専用AIの行動条件そのもので予測する。
+// 対人戦（local）は相手が正直に答える原文どおり手動裁定のまま。
+// 測定: predict-accuracy-report-20261221.md（通常AI近似ではLv.2技名55〜61%）。
+const PREDICT_SKILLS = new Set(['みぬき', 'みらいよち']);
+function predictGenericAction(foe) {
+  const diff = aiDifficulty() === 'easy' ? 'normal' : aiDifficulty();
+  const candidates = battleSkills(foe).map((s, i) => ({ s, i, p: getPayment(1, s, foe) }))
+    .filter(x => x.p && !skillExhausted(foe, x.s, x.i) && canAiUseSkill(foe, x.s, x.i) && !skillBanned(foe) && !(attackBanned(foe) && isAttackSkill(x.s)));
+  const options = candidates.map(x => {
+    const type = skillTargetType(foe, x.s, x.i);
+    const targets = type === 'ally' ? field(1) : type === 'self' ? [foe] : type === 'any' ? [...field(0), ...field(1)] : type === 'none' ? [] : field(0);
+    const target = aiTarget(foe, type, targets, diff);
+    return { ...x, type, target, score: aiSkillScore(foe, x.s, 1, target, diff) };
+  }).sort((a, b) => b.score - a.score);
+  const best = options[0];
+  const chosen = best && best.score >= (diff === 'hard' ? 5 : 12) ? best : null;
+  let t = chosen ? chosen.target : aiTarget(foe, 'enemy', field(0), diff);
+  if (t && foe.doronuma && game.turn <= foe.doronuma.untilTurn && (!chosen || isAttackSkill(chosen.s))) {
+    const fixed = unitByUid(foe.doronuma.targetUid);
+    if (fixed && !declareUntargetable(fixed)) t = fixed;
+  }
+  if (t && (attackBannedAgainst(foe, t.uid) || declareUntargetable(t))) {
+    const alt = field(0).filter(f => !attackBannedAgainst(foe, f.uid) && !declareUntargetable(f)).sort((a, b) => a.hp - b.hp)[0];
+    if (alt) t = alt;
+  }
+  return { name: chosen ? chosen.s.name : '通常攻撃', targetName: t ? t.name : null, source: 'generic' };
+}
+function predictRoutineFor(foe) {
+  const registry = globalThis.__lv2EnemyAI || {};
+  if (!game?.challenge) return null;
+  if (game.challenge.id === 'challenge2' || game.challenge.id === 'tower') return registry[game.challenge.formation] || null;
+  if (game.challenge.id === 'mutation') {
+    if (typeof mutationAiMode !== 'undefined' && mutationAiMode === 'generic') return null;
+    const origin = typeof mutationOriginOf === 'function' ? mutationOriginOf(foe.id) : null;
+    return origin ? registry[origin] || null : null;
+  }
+  return null;
+}
+async function predictStageAction(foe, routine) {
+  // 専用AIルーチンを盤面コピー上で実行し、選択だけを捕捉する。
+  // 実盤面・手札・ログ・waitingは一切変更しない。
+  const savedGame = game, savedWaiting = waiting, savedSelected = selected;
+  const origActSkill = actSkill, origActNormal = actNormal, origEndAction = endAction;
+  let captured = null;
+  try {
+    game = JSON.parse(JSON.stringify(savedGame));
+    game.current = { side: 1, uid: foe.uid };
+    game.manualPending = null;
+    waiting = false; selected = null;
+    actSkill = async (h, i, t) => { if (!captured) captured = { name: battleSkills(h)[i]?.name || '技', targetName: t ? t.name : null, source: 'stage' }; };
+    actNormal = async (h, t) => { if (!captured) captured = { name: '通常攻撃', targetName: t ? t.name : null, source: 'stage' }; };
+    endAction = (h) => { if (!captured) captured = { name: 'パス（行動しない）', targetName: null, source: 'stage' }; };
+    const done = await routine.action();
+    if (done === false && !captured) return null;
+    return captured;
+  } catch (e) {
+    return null;
+  } finally {
+    game = savedGame; waiting = savedWaiting; selected = savedSelected;
+    actSkill = origActSkill; actNormal = origActNormal; endAction = origEndAction;
+  }
+}
+async function predictEnemyAction(foe) {
+  if (foe.declaredSkill && foe.declaredSkill.turn === game.turn && !foe.acted)
+    return { name: foe.declaredSkill.name, targetName: null, source: 'declared' };
+  const routine = predictRoutineFor(foe);
+  if (routine && typeof routine.action === 'function') {
+    const p = await predictStageAction(foe, routine);
+    if (p) return p;
+  }
+  return predictGenericAction(foe);
+}
+async function executePredictSkill(h, sk, target, side) {
+  if (!target || target.hp <= 0) { log(`${sk.name}：対象がいないため不発`); return false }
+  if (game.mode === 'local') {
+    game.manualPending = { actorUid: h.uid, skillName: sk.name, description: sk.desc, targetUid: target.uid, consumeAction: true };
+    log(`手動裁定が必要：${h.name}「${sk.name}」（対人戦では相手プレイヤーが正直に答える）`);
+    return true;
+  }
+  if (side === 1) { // AI使用時は情報に機械的意味がないため内容を表示しない
+    log(`${h.name}「${sk.name}」：AIは次の行動の予測情報を得た`);
+    return false;
+  }
+  if (sk.name === 'みらいよち' && !luckRoll(h, .9)) {
+    log(`${h.name}「みらいよち」：${target.name}の次の行動はわからなかった（90%判定失敗）`);
+    return false;
+  }
+  const p = await predictEnemyAction(target);
+  const targetText = p.targetName ? `（対象は${p.targetName}の見込み）` : '';
+  const notes = [];
+  if (p.source === 'stage') notes.push('専用AIの行動条件から予測');
+  if (p.source === 'declared') notes.push('宣言済みの技');
+  if (!game.challenge && aiDifficulty() === 'easy') notes.push('easy AIはランダムに行動するため信頼度は低めです');
+  log(`${h.name}「${sk.name}」予測：${target.name}は「${p.name}」を使う見込み${targetText}${notes.length ? `（${notes.join('／')}）` : ''}。盤面が変わると外れることがあります`);
+  target.predictedAction = { name: p.name, targetName: p.targetName, turn: game.turn, untilTurn: game.turn + 1, byUid: h.uid, skillName: sk.name };
+  return false;
+}
+
 function pickAiLineup(side){let p=game.players[side],prev=p.field,c=alive(side).filter(h=>(h.fieldBanUntilTurn||0)<game.turn),forced=c.filter(h=>(h.mustFieldUntilTurn||0)>=game.turn||(h.fieldLockUntilTurn||0)>=game.turn);
  const counterTeam=c.some(h=>baseCardId(h)>=1006&&baseCardId(h)<=1011);
  const challenge2Team=c.some(h=>h.id>=1200&&h.id<=1235);
@@ -1263,6 +1369,7 @@ function processDeathQueue() { if (!game || game.phase === 'ended' || game.manua
 function activateTrait(h) { if (!game || !h || h.hp <= 0 || !selectableTrait(h) || traitExhausted(h)) return; let c = HERO_MAP[h.id]; h.traitUses = Number(h.traitUses || 0) + 1; game.actionBanner = { side: ownerOf(h), actorUid: h.uid, actorName: h.name, skillName: 'とくせい：' + c.traitName, description: c.trait, status: '発動中', resultLines: [] }; game.actionNameCharLog = game.actionNameCharLog || []; game.actionNameCharLog.push({ side: ownerOf(h), length: kanaCount(c.traitName) }); log(`${h.name}：とくせい「${c.traitName}」を発動宣言`); if (h.id === 2) { for (let ally of field(ownerOf(h))) { let old = ally.hp; ally.hp = Math.max(ally.hp, Math.ceil(ally.maxHp / 2)); if (ally.hp > old) log(`とくせい：${ally.name} HP ${old} → ${ally.hp}`) } game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 6).reverse(); render(); persist(); return } if (h.id === 5) { if (game.phase !== 'select' || !game.players[ownerOf(h)].field.includes(h.uid)) { h.traitUses = Math.max(0, h.traitUses - 1); alert('「いそぎのようじ」はターン開始時、フィールドにいる場合のみ発動できます。'); return } game.players[ownerOf(h)].field = []; if (typeof plannedChoices !== 'undefined') plannedChoices = []; log('いそぎのようじ：フィールドの仲間全員をベンチへ戻した'); game.actionBanner.status = '処理完了'; game.actionBanner.resultLines = game.log.slice(0, 6).reverse(); render(); persist(); return } game.manualPending = { actorUid: h.uid, skillName: 'とくせい：' + c.traitName, description: c.trait, targetUid: field(ownerOf(h))[0]?.uid || game.players[ownerOf(h)].team.find(x => x.hp > 0)?.uid || null, consumeAction: c.traitName === 'やまぶし', traitActivation: true, resumePhase: game.phase }; if (game.actionBanner) game.actionBanner.status = '手動処理待ち'; render(); persist() }
 function endAction(h) {
   if (!game || game.phase === 'ended') { render(); persist(); return } h.acted = true;
+  if (h.predictedAction) h.predictedAction = null; // 予測対象が行動したら予測タグを消す
   // さかさづり: 水技を使わずに行動を終えたら失効。ただし発動者自身が
   // この行動で得た割引は「次に行動するとき」用なので当行動の終了では消さない。
   if (sakasazuriActive(h) && !(h.sakasazuriNextAction.grantedTurn === game.turn && h.sakasazuriNextAction.grantedByUid === h.uid)) expireSakasazuri(h);
@@ -1422,6 +1529,7 @@ function skillTargetType(h, skill, index = 0) {
   if (name === 'だいこんせん') return 'none';
   if (name === 'イカサマ' || name === 'こううんのめがみ' || name === 'くもがくれ') return 'none'; // 味方全体／自分への効果で対象選択なし
   if (name === 'おとしあな') return 'enemy';
+  if (name === 'みぬき' || name === 'みらいよち') return 'enemy'; // 選択／指定した敵1人
   if (name === 'タイムセール' || name === 'きょうふう' || name === 'さかさづり') return 'none'; // 陣営／フィールド味方全体への効果で対象選択なし
   if (name === 'こもり' || name === 'どくをもって' || name === 'おにほめ！') return 'ally';
   if (name === 'めざまし止めなきゃ') return 'none'; // ランダムな敵が自動対象
@@ -1438,9 +1546,10 @@ function skillTargetType(h, skill, index = 0) {
   if (/山札から|カードを引く|手札を/.test(d) && !/(敵|相手|味方|仲間)のキャラクター/.test(d)) return 'none';
   return skill?.target || 'enemy'
 }
-function officialSkillNeedsManual(skill) { if (AUTO_OFFICIAL_SKILLS.has(skill?.name)) return false; if (DECLARE_SKILL_NAMES.has(skill?.name) && /手順6/.test(String(skill?.desc || ''))) return false; const d = String(skill?.desc || ''); return /コピー|使えるようになる|同じとくせい|同じ技|状態を.{0,8}戻す|前ターン終了時|好きなステータス|どちらか|いずれかを選択|選択する|入れ替え|手順\d+|相手プレイヤーに宣言|発動するか選択|そのうち\d+枚|確率|%|サイコロ|方位磁針|ふなよい/.test(d) }
-function canAutoResolveOfficialSkill(skill) { const d = String(skill?.desc || ''), n = String(skill?.name || ''); if (AUTO_OFFICIAL_SKILLS.has(n)) return true; if (DECLARE_SKILL_NAMES.has(n) && /手順6/.test(d)) return true; if (n === 'みがわり' || n === 'かがりび' || n === 'てらす' || n === 'かかえこみ' || n === 'たかいたか～い' || n === 'ながいはり' || n === 'うたたね' || n === 'ねむりのもり' || n === 'おとめのいのり') return true; if (officialSkillNeedsManual(skill)) return false; return /\d+\s*ダメージ|HP\s*[+＋−-]\s*\d+|HPを.{0,12}回復|最大値の半分まで回復|(?:こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*[+＋−-]\s*\d+|(?:やけど|どく|ねむり|こんらん|みりょう)】?(?:状態|にする|を付与)|状態異常を\d*つ?解除|山札から.{0,12}枚|カードを\d+枚引く|攻撃できなく|行動できなく|攻撃を受けない|次に受ける攻撃.{0,10}(?:防ぐ|無効)|ベンチに戻る|ベンチに戻す|最大HP\s*[+＋−-]\s*\d+|ダメージ.{0,8}[+＋−-]\s*\d+/.test(d) }
-function canAiUseSkill(h, skill, index) { if (isMandatoryDeclareSkill(h, skill)) return false; // 通常行動では使わず、宣言ステップでAIが自動宣言する
+function officialSkillNeedsManual(skill) { if (PREDICT_SKILLS.has(skill?.name)) return game?.mode === 'local'; if (AUTO_OFFICIAL_SKILLS.has(skill?.name)) return false; if (DECLARE_SKILL_NAMES.has(skill?.name) && /手順6/.test(String(skill?.desc || ''))) return false; const d = String(skill?.desc || ''); return /コピー|使えるようになる|同じとくせい|同じ技|状態を.{0,8}戻す|前ターン終了時|好きなステータス|どちらか|いずれかを選択|選択する|入れ替え|手順\d+|相手プレイヤーに宣言|発動するか選択|そのうち\d+枚|確率|%|サイコロ|方位磁針|ふなよい/.test(d) }
+function canAutoResolveOfficialSkill(skill) { const d = String(skill?.desc || ''), n = String(skill?.name || ''); if (AUTO_OFFICIAL_SKILLS.has(n)) return true; if (DECLARE_SKILL_NAMES.has(n) && /手順6/.test(d)) return true; if (PREDICT_SKILLS.has(n)) return game?.mode !== 'local'; if (n === 'みがわり' || n === 'かがりび' || n === 'てらす' || n === 'かかえこみ' || n === 'たかいたか～い' || n === 'ながいはり' || n === 'うたたね' || n === 'ねむりのもり' || n === 'おとめのいのり') return true; if (officialSkillNeedsManual(skill)) return false; return /\d+\s*ダメージ|HP\s*[+＋−-]\s*\d+|HPを.{0,12}回復|最大値の半分まで回復|(?:こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*[+＋−-]\s*\d+|(?:やけど|どく|ねむり|こんらん|みりょう)】?(?:状態|にする|を付与)|状態異常を\d*つ?解除|山札から.{0,12}枚|カードを\d+枚引く|攻撃できなく|行動できなく|攻撃を受けない|次に受ける攻撃.{0,10}(?:防ぐ|無効)|ベンチに戻る|ベンチに戻す|最大HP\s*[+＋−-]\s*\d+|ダメージ.{0,8}[+＋−-]\s*\d+/.test(d) }
+function canAiUseSkill(h, skill, index) { if (PREDICT_SKILLS.has(skill?.name)) return false; // 情報取得技はAIに機械的意味がないため使わない
+  if (isMandatoryDeclareSkill(h, skill)) return false; // 通常行動では使わず、宣言ステップでAIが自動宣言する
   if (skill?.momoExtra) return skill.sourceId <= 101 ? canAutoResolveOfficialSkill(skill) : true; if (h.id <= 101) return canAutoResolveOfficialSkill(skill); if (typeof RESTORED_IDS !== 'undefined' && RESTORED_IDS.has(baseCardId(h)) && index === 0) return true; return !!TARG[baseCardId(h)] || skill?.effect?.type !== 'manual' }
 // ===== 手動裁定の自動化（2026-12-17、A:既存機構 / B:選択UI） =====
 // 原文は official_cards_data.js / data.js の desc を正とする。判断事項は CHANGELOG 参照。
@@ -2078,6 +2187,7 @@ async function executeOfficialSkill(h, index, target, copiedSkill = null) {
     }
     return false;
   }
+  if (PREDICT_SKILLS.has(sk.name)) return await executePredictSkill(h, sk, target, side);
   if (id === 56 && sk.name === 'こうりがし') {
     if (!target || target.hp <= 0) { log('こうりがし：対象がいないため不発'); return false }
     updateHp(h, -10); updateHp(target, 10); scheduleDelayedEffect({ kind: 'haire', side, sourceUid: h.uid, targetUid: target.uid, skillName: sk.name });
