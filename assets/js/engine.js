@@ -821,7 +821,7 @@ function finish(winner) {
   }
   if (game.challenge?.id === 'tower' && !game.challenge.progressRecorded && typeof towerOnBattleEnd === 'function') { game.challenge.progressRecorded = true; towerOnBattleEnd(winner); }
   if (game.challenge?.id === 'mutation' && !game.challenge.progressRecorded && typeof mutationOnBattleEnd === 'function') { game.challenge.progressRecorded = true; mutationOnBattleEnd(winner); }
-  if (typeof dailyOnBattleEnd === 'function') dailyOnBattleEnd(winner);
+  if (game.mode !== 'online' && typeof dailyOnBattleEnd === 'function') dailyOnBattleEnd(winner);
   log(winner < 0 ? '引き分け' : `${winner === 0 ? '青' : '赤'}側の勝利！`); renderPersist()
 }
 function startMatch() {
@@ -864,7 +864,7 @@ function commitSelection(side, uidList) {
       beginTurn();
     } else {
       game.currentSelectSide = 1;
-      game.phase = 'handoff';
+      game.phase = game.mode === 'online' ? 'select' : 'handoff';
       render();
     }
   } else {
@@ -1377,8 +1377,8 @@ function skillTargetType(h, skill, index = 0) {
   if (/山札から|カードを引く|手札を/.test(d) && !/(敵|相手|味方|仲間)のキャラクター/.test(d)) return 'none';
   return skill?.target || 'enemy'
 }
-function officialSkillNeedsManual(skill) { if (PREDICT_SKILLS.has(skill?.name)) return game?.mode === 'local'; if (skill?.name === '「さて―」') return game?.mode === 'local'; if (skill?.name === 'ラブレター...？') return false; if (AUTO_OFFICIAL_SKILLS.has(skill?.name)) return false; if (DECLARE_SKILL_NAMES.has(skill?.name) && /手順6/.test(String(skill?.desc || ''))) return false; const d = String(skill?.desc || ''); return /コピー|使えるようになる|同じとくせい|同じ技|状態を.{0,8}戻す|前ターン終了時|好きなステータス|どちらか|いずれかを選択|選択する|入れ替え|手順\d+|相手プレイヤーに宣言|発動するか選択|そのうち\d+枚|確率|%|サイコロ|方位磁針|ふなよい/.test(d) }
-function canAutoResolveOfficialSkill(skill) { const d = String(skill?.desc || ''), n = String(skill?.name || ''); if (AUTO_OFFICIAL_SKILLS.has(n)) return true; if (n === 'ラブレター...？') return true; if (DECLARE_SKILL_NAMES.has(n) && /手順6/.test(d)) return !(n === '「さて―」' && game?.mode === 'local'); if (PREDICT_SKILLS.has(n)) return game?.mode !== 'local'; if (n === 'みがわり' || n === 'かがりび' || n === 'てらす' || n === 'かかえこみ' || n === 'たかいたか～い' || n === 'ながいはり' || n === 'うたたね' || n === 'ねむりのもり' || n === 'おとめのいのり') return true; if (officialSkillNeedsManual(skill)) return false; return /\d+\s*ダメージ|HP\s*[+＋−-]\s*\d+|HPを.{0,12}回復|最大値の半分まで回復|(?:こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*[+＋−-]\s*\d+|(?:やけど|どく|ねむり|こんらん|みりょう)】?(?:状態|にする|を付与)|状態異常を\d*つ?解除|山札から.{0,12}枚|カードを\d+枚引く|攻撃できなく|行動できなく|攻撃を受けない|次に受ける攻撃.{0,10}(?:防ぐ|無効)|ベンチに戻る|ベンチに戻す|最大HP\s*[+＋−-]\s*\d+|ダメージ.{0,8}[+＋−-]\s*\d+/.test(d) }
+function officialSkillNeedsManual(skill) { if (PREDICT_SKILLS.has(skill?.name)) return game?.mode === 'local' || game?.mode === 'online'; if (skill?.name === '「さて―」') return game?.mode === 'local'; if (skill?.name === 'ラブレター...？') return false; if (AUTO_OFFICIAL_SKILLS.has(skill?.name)) return false; if (DECLARE_SKILL_NAMES.has(skill?.name) && /手順6/.test(String(skill?.desc || ''))) return false; const d = String(skill?.desc || ''); return /コピー|使えるようになる|同じとくせい|同じ技|状態を.{0,8}戻す|前ターン終了時|好きなステータス|どちらか|いずれかを選択|選択する|入れ替え|手順\d+|相手プレイヤーに宣言|発動するか選択|そのうち\d+枚|確率|%|サイコロ|方位磁針|ふなよい/.test(d) }
+function canAutoResolveOfficialSkill(skill) { const d = String(skill?.desc || ''), n = String(skill?.name || ''); if (AUTO_OFFICIAL_SKILLS.has(n)) return true; if (n === 'ラブレター...？') return true; if (DECLARE_SKILL_NAMES.has(n) && /手順6/.test(d)) return !(n === '「さて―」' && game?.mode === 'local'); if (PREDICT_SKILLS.has(n)) return game?.mode !== 'local' && game?.mode !== 'online'; if (n === 'みがわり' || n === 'かがりび' || n === 'てらす' || n === 'かかえこみ' || n === 'たかいたか～い' || n === 'ながいはり' || n === 'うたたね' || n === 'ねむりのもり' || n === 'おとめのいのり') return true; if (officialSkillNeedsManual(skill)) return false; return /\d+\s*ダメージ|HP\s*[+＋−-]\s*\d+|HPを.{0,12}回復|最大値の半分まで回復|(?:こうげき|攻撃|ぼうぎょ|防御|すばやさ|素早さ)\s*[+＋−-]\s*\d+|(?:やけど|どく|ねむり|こんらん|みりょう)】?(?:状態|にする|を付与)|状態異常を\d*つ?解除|山札から.{0,12}枚|カードを\d+枚引く|攻撃できなく|行動できなく|攻撃を受けない|次に受ける攻撃.{0,10}(?:防ぐ|無効)|ベンチに戻る|ベンチに戻す|最大HP\s*[+＋−-]\s*\d+|ダメージ.{0,8}[+＋−-]\s*\d+/.test(d) }
 function canAiUseSkill(h, skill, index) { if (PREDICT_SKILLS.has(skill?.name)) return false; // 情報取得技はAIに機械的意味がないため使わない
   if (skill?.name === 'ラブレター...？') return false; // プレイヤーのキャラを奪うためAIは使わない
   if (isMandatoryDeclareSkill(h, skill)) return false; // 通常行動では使わず、宣言ステップでAIが自動宣言する
@@ -1388,7 +1388,7 @@ function targetOfAssist(name) { return ['いずみのみず', 'にがいお茶',
 // 保存形式: challengePicks: { 1: [6人], 2: [6人] }（旧形式の配列は ui.js の
 // ensureChallengeFormationState がレベル別へ移行する）。
 function saveConfig() { try { localStorage.setItem('tcg_vivid_config', JSON.stringify({ picks: config.picks, casualPicks: config.casualPicks, mode: config.mode, aiDifficulty: config.aiDifficulty || 'easy', ruleMode: config.ruleMode === 'casual' ? 'casual' : 'official', momoBuilds: [0, 1].map(s => cleanMomoBuild(config.momoBuilds?.[s])), challengePicks: config.challengePicks && typeof config.challengePicks === 'object' && !Array.isArray(config.challengePicks) ? { 1: Array.isArray(config.challengePicks[1]) ? config.challengePicks[1].slice() : null, 2: Array.isArray(config.challengePicks[2]) ? config.challengePicks[2].slice() : null } : Array.isArray(config.challengePicks) ? config.challengePicks.slice() : null })) } catch (e) { } if (typeof accountMarkDirty === 'function') accountMarkDirty() }
-function persist() { if (!game) return; try { localStorage.setItem(LSKEY, JSON.stringify(game)) } catch (e) { } }
+function persist() { if (!game || game.mode === 'online') return; try { localStorage.setItem(LSKEY, JSON.stringify(game)) } catch (e) { } }
 function renderPersist() { render(); persist(); }
 function cloneJson(value) { return JSON.parse(JSON.stringify(value)); }
 // localStorageのJSON読み書き。読みは壊れた保存で例外を投げる（呼び出し側で
@@ -1400,7 +1400,7 @@ function restore() {
     let c = JSON.parse(localStorage.getItem('tcg_vivid_config') || 'null');
     if (c && c.picks?.every(p => p.length === 6)) config = { ...config, ...c, casualPicks: c.casualPicks?.every(p => p.length === 3) ? c.casualPicks : c.picks.map(p => p.slice(0, 3)), aiDifficulty: ['easy','normal','hard'].includes(c.aiDifficulty) ? c.aiDifficulty : 'easy', ruleMode: c.ruleMode === 'casual' ? 'casual' : 'official', momoBuilds: [0, 1].map(s => cleanMomoBuild(Array.isArray(c.momoBuilds) ? c.momoBuilds[s] : null)), challengePicks: Array.isArray(c.challengePicks) && c.challengePicks.every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks.slice() : c.challengePicks && typeof c.challengePicks === 'object' ? { 1: Array.isArray(c.challengePicks[1]) && c.challengePicks[1].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[1].slice() : null, 2: Array.isArray(c.challengePicks[2]) && c.challengePicks[2].every(n => Number.isSafeInteger(n) && n > 0) ? c.challengePicks[2].slice() : null } : null };
     let saved = JSON.parse(localStorage.getItem(LSKEY) || 'null');
-    if (saved?.players?.length === 2 && ['select', 'acting', 'handoff', 'ended'].includes(saved.phase)) {
+    if (saved?.players?.length === 2 && saved.mode !== 'online' && ['select', 'acting', 'handoff', 'ended'].includes(saved.phase)) {
       game = saved;
       game.exceedUsedTargets = Array.isArray(game.exceedUsedTargets) ? game.exceedUsedTargets : [[], []];
       delete game.pendingArmor;

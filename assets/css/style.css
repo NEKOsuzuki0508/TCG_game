@@ -3331,3 +3331,17 @@ input:focus-visible,select:focus-visible,a:focus-visible,[tabindex]:focus-visibl
 .daily-result ul{margin:0;padding-left:20px}
 @media (max-width:640px){.daily-record-grid{grid-template-columns:repeat(2,1fr)}}
 @media (prefers-reduced-motion:reduce){.daily-progress span{transition:none}}
+
+/* オンライン対戦 */
+.online-panel .online-input{display:block;width:100%;box-sizing:border-box;margin:6px 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#334);background:rgba(255,255,255,.06);color:inherit;font-size:16px}
+.online-code-input{text-transform:uppercase;letter-spacing:.2em;font-weight:700}
+.online-actions{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.online-code{font-size:1.4em;letter-spacing:.25em}
+.online-bar{border:1px solid var(--line,#334);border-radius:14px;padding:10px 12px;margin:0 0 12px;background:rgba(20,30,55,.55)}
+.online-bar-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.online-bar-status{opacity:.85;font-size:.9em;flex:1}
+.online-chat-log{max-height:120px;overflow-y:auto;margin:8px 0;font-size:.92em}
+.online-chat-log p{margin:2px 0;overflow-wrap:anywhere}
+.online-chat-row{display:flex;gap:8px}
+.online-chat-input{flex:1;box-sizing:border-box;padding:9px 11px;border-radius:10px;border:1px solid var(--line,#334);background:rgba(255,255,255,.06);color:inherit;font-size:16px}
+.online-wait-modal{text-align:center}
