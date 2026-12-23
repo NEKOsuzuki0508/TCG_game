@@ -391,12 +391,14 @@ function onlineApplyState(msg) {
         ? msg.game.turn + ':' + msg.game.currentSelectSide : null;
     if (selectKey !== online.selectKey) { plannedChoices = []; online.selectKey = selectKey; }
     if (msg.game.phase !== 'acting' || msg.game.current?.side !== online.mySide) selected = null;
+    const prevPhase = game?.phase;
     game = msg.game;
     waiting = !!msg.waiting;
     config.mode = 'online';
     config.ruleMode = game.ruleMode;
     if (first) { config.view = 'battle'; online.status = 'battle'; online.notice = ''; }
-    if (game.phase === 'ended') { online.rematchMine = online.rematchMine && online.status === 'battle' ? online.rematchMine : online.rematchMine; }
+    // 新しい対戦が始まったら（終了→非終了）再戦フラグを両方リセットする
+    if (prevPhase === 'ended' && game.phase !== 'ended') { online.rematchMine = false; online.rematchPeer = false; online.notice = ''; }
     render();
 }
 

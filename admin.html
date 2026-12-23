@@ -7,8 +7,8 @@
   <meta name="robots" content="noindex,nofollow">
   <title>TCG 管理者カード審査</title>
   <link rel="stylesheet" href="assets/css/style.css">
-  <script defer src="config.js?v=20261222"></script>
-  <script defer src="assets/js/admin.js?v=20261222"></script>
+  <script defer src="config.js?v=20261223"></script>
+  <script defer src="assets/js/admin.js?v=20261223"></script>
   <style>
     .admin-wrap {
       max-width: 900px;
@@ -71,6 +71,7 @@
       <form id="adminLogin"><label>管理者ID<input name="id" autocomplete="username" required></label><label>パスワード<input
             name="password" type="password" autocomplete="current-password" required></label><button class="primary-btn"
           type="submit">ログイン</button></form>
+      <div id="loginStatus" class="admin-muted" role="alert"></div>
     </section>
     <section id="dashboard" hidden>
       <div class="admin-actions"><button id="refresh" class="primary-btn">審査待ちを更新</button><button id="logout"

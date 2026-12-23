@@ -200,6 +200,11 @@ function accountApplyData(data) {
   const clean = accountValidateData(data); // 変更前にすべて検証
   const backup = JSON.stringify(accountData());
   localStorage.setItem('tcg_profile_pre_download_' + Date.now(), backup);
+  // バックアップは直近3件だけ残し、古いもの（既存分含む）は削除する
+  try {
+    const keys = Object.keys(localStorage).filter(k => k.startsWith('tcg_profile_pre_download_')).sort();
+    for (const k of keys.slice(0, Math.max(0, keys.length - 3))) localStorage.removeItem(k);
+  } catch (e) { }
   accountSuppress = true;
   try {
     USER_CARDS = clean.cards; localStorage.setItem(USER_CARD_KEY, JSON.stringify(USER_CARDS)); syncCardDatabase();
