@@ -255,16 +255,20 @@ function onlineOnMessage(msg) {
     }
 }
 
+/* オンライン対戦で上書きする設定を、退出時に戻せるよう対戦開始前に保存する（ホスト・ゲスト共通） */
+function onlineSaveConfig() {
+    if (online.savedConfig) return;
+    online.savedConfig = {
+        mode: config.mode, ruleMode: config.ruleMode,
+        picks1: config.picks[1].slice(), casualPicks1: (config.casualPicks?.[1] || []).slice(),
+        deck1: deckSlots[1] ? deckSlots[1].slice() : null,
+        momo1: cleanMomoBuild(config.momoBuilds?.[1])
+    };
+}
+
 function onlineStartBattle() {
     // ホスト: 自分の編成（青）とゲスト編成（赤）で既存エンジンを開始する
-    if (!online.savedConfig) {
-        online.savedConfig = {
-            mode: config.mode, ruleMode: config.ruleMode,
-            picks1: config.picks[1].slice(), casualPicks1: (config.casualPicks?.[1] || []).slice(),
-            deck1: deckSlots[1] ? deckSlots[1].slice() : null,
-            momo1: cleanMomoBuild(config.momoBuilds?.[1])
-        };
-    }
+    onlineSaveConfig();
     config.mode = 'online';
     config.ruleMode = online.ruleMode;
     if (online.ruleMode === 'casual') config.casualPicks[1] = online.guestSetup.picks.slice();
@@ -326,6 +330,7 @@ function onlineLeave(notify = true) {
         deckSlots[1] = online.savedConfig.deck1;
         config.momoBuilds = [cleanMomoBuild(config.momoBuilds?.[0]), online.savedConfig.momo1];
         online.savedConfig = null;
+        saveConfig();
     } else if (config.mode === 'online') {
         config.mode = 'ai';
     }
@@ -394,6 +399,7 @@ function onlineApplyState(msg) {
     const prevPhase = game?.phase;
     game = msg.game;
     waiting = !!msg.waiting;
+    onlineSaveConfig(); // ホストのルール等で上書きする前に参加前の設定を保存（退出時に復元）
     config.mode = 'online';
     config.ruleMode = game.ruleMode;
     if (first) { config.view = 'battle'; online.status = 'battle'; online.notice = ''; }

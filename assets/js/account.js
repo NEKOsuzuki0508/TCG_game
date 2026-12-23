@@ -199,15 +199,23 @@ function accountValidateData(data) {
 function accountApplyData(data) {
   const clean = accountValidateData(data); // 変更前にすべて検証
   const backup = JSON.stringify(accountData());
-  localStorage.setItem('tcg_profile_pre_download_' + Date.now(), backup);
-  // バックアップは直近3件だけ残し、古いもの（既存分含む）は削除する
+  // バックアップは直近3件だけ残す。容量上限でも整理に到達できるよう、保存前に古いものを削除する
+  const backupKeys = () => Object.keys(localStorage).filter(k => k.startsWith('tcg_profile_pre_download_')).sort();
   try {
-    const keys = Object.keys(localStorage).filter(k => k.startsWith('tcg_profile_pre_download_')).sort();
-    for (const k of keys.slice(0, Math.max(0, keys.length - 3))) localStorage.removeItem(k);
+    const keys = backupKeys();
+    for (const k of keys.slice(0, Math.max(0, keys.length - 2))) localStorage.removeItem(k);
   } catch (e) { }
+  try {
+    localStorage.setItem('tcg_profile_pre_download_' + Date.now(), backup);
+  } catch (e) {
+    // 容量不足なら古いバックアップをすべて消して一度だけ再試行する
+    try { for (const k of backupKeys()) localStorage.removeItem(k) } catch (_) { }
+    try { localStorage.setItem('tcg_profile_pre_download_' + Date.now(), backup) }
+    catch (_) { throw Error('現在のデータをバックアップできないため読み込みを中止しました。ブラウザの保存容量を確認してください') }
+  }
   accountSuppress = true;
   try {
-    USER_CARDS = clean.cards; localStorage.setItem(USER_CARD_KEY, JSON.stringify(USER_CARDS)); syncCardDatabase();
+    localStorage.setItem(USER_CARD_KEY, JSON.stringify(clean.cards)); USER_CARDS = clean.cards; syncCardDatabase();
     savedFormations = clean.formations; saveFormations();
     deckSlots = clean.decks.map(x => x ? x.slice() : null); saveDeckSlots();
     config.picks = clean.picks.map(x => x.slice()); config.momoBuilds = clean.momoBuilds; saveConfig();
