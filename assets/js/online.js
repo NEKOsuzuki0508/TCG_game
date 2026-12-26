@@ -50,7 +50,13 @@ function onlineMergeCustomCards(cards) {
         if (!Array.isArray(c.skills) || c.skills.length > 12) return '追加カード情報が不正です';
         const existing = HERO_MAP[c.id];
         if (existing) {
-            const strip = x => { const y = { ...x }; delete y.userAdded; delete y.publicApproved; return JSON.stringify(y) };
+            const strip = x => {
+                const y = { ...x }; delete y.userAdded; delete y.publicApproved;
+                const ordered = v => Array.isArray(v) ? v.map(ordered)
+                    : v && typeof v === 'object'
+                        ? Object.fromEntries(Object.keys(v).sort().map(k => [k, ordered(v[k])])) : v;
+                return JSON.stringify(ordered(y));
+            };
             if (strip(existing) !== strip(c)) return `カードNo.${c.id}が相手と食い違っています（同じ番号で内容が違うカードがあります）`;
         }
     }
@@ -85,7 +91,7 @@ function onlineSend(obj) {
 }
 
 async function onlineCreateRoom() {
-    if (online.active) return;
+    if (online.active || online.status === 'connecting') return;
     const name = (document.querySelector('#onlineName')?.value || '').trim() || accountUser?.username || 'ホスト';
     online.name = name.slice(0, 20);
     online.status = 'connecting'; online.notice = '部屋を作成しています…'; render();
@@ -108,7 +114,7 @@ async function onlineCreateRoom() {
 }
 
 function onlineJoinRoom() {
-    if (online.active) return;
+    if (online.active || online.status === 'connecting') return;
     const code = (document.querySelector('#onlineCode')?.value || '').trim().toUpperCase();
     const name = (document.querySelector('#onlineName')?.value || '').trim() || accountUser?.username || 'ゲスト';
     if (!/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/.test(code)) {
@@ -135,6 +141,7 @@ function onlineConnect(helloExtra) {
         onlineOnMessage(msg);
     });
     ws.addEventListener('close', () => {
+        if (online.ws !== ws) return;
         if (online.pingTimer) clearInterval(online.pingTimer);
         if (online.active && !online.ended) onlineOnDisconnect('接続が切れました');
     });
