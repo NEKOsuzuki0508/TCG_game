@@ -13,7 +13,9 @@ const online = {
     hostSetup: null, guestSetup: null, savedConfig: null,
     disconnectWin: false, ended: false, pingTimer: null,
     broadcastTimer: null, intentQueue: Promise.resolve(),
-    selectKey: null, barEl: null
+    selectKey: null, barEl: null, reconnectToken: null, reconnectTimer: null,
+    handshakeTimer: null, reconnectDeadline: 0, reconnectAttempts: 0,
+    reconnecting: false, connectedOnce: false, peerOffline: false
 };
 
 function onlineIsActive() { return online.active }
@@ -130,22 +132,37 @@ function onlineConnect(helloExtra) {
     online.active = true; online.ended = false; online.disconnectWin = false;
     online.chat = []; online.rematchMine = false; online.rematchPeer = false;
     online.seq = 0; online.lastSeq = -1; online.selectKey = null;
+    online.reconnectToken = helloExtra?.token || null;
+    online.reconnecting = false; online.connectedOnce = false; online.peerOffline = false;
+    online.reconnectAttempts = 0; online.reconnectDeadline = 0;
+    onlineOpenSocket();
+}
+
+function onlineOpenSocket() {
     const ws = new WebSocket(onlineWsUrl(online.code));
     online.ws = ws;
     ws.addEventListener('open', () => {
-        onlineSend({ type: 'hello', role: online.role, name: online.name, ...helloExtra });
+        if (online.ws !== ws) return;
+        onlineSend({ type: 'hello', role: online.role, name: online.name, token: online.reconnectToken });
         online.pingTimer = setInterval(() => onlineSend({ type: 'ping' }), 30000);
     });
     ws.addEventListener('message', ev => {
+        if (online.ws !== ws) return;
         let msg; try { msg = JSON.parse(ev.data) } catch (e) { return }
         onlineOnMessage(msg);
     });
     ws.addEventListener('close', () => {
         if (online.ws !== ws) return;
         if (online.pingTimer) clearInterval(online.pingTimer);
-        if (online.active && !online.ended) onlineOnDisconnect('接続が切れました');
+        if (online.handshakeTimer) clearTimeout(online.handshakeTimer);
+        if (online.active && !online.ended) {
+            if (online.connectedOnce && online.reconnectToken) onlineScheduleReconnect();
+            else onlineOnDisconnect('接続が切れました');
+        }
     });
     ws.addEventListener('error', () => {
+        if (online.ws !== ws) return;
+        if (online.reconnecting) return; // close で再試行する
         if (online.status === 'connecting') {
             online.status = 'error';
             online.notice = '接続できませんでした。部屋コードとサーバー設定を確認してください';
@@ -153,12 +170,57 @@ function onlineConnect(helloExtra) {
             render();
         }
     });
+    online.handshakeTimer = setTimeout(() => {
+        if (online.ws === ws && (!online.connectedOnce || online.reconnecting)) {
+            try { ws.close() } catch (_) {}
+        }
+    }, 8000);
+}
+
+function onlineScheduleReconnect() {
+    if (!online.active || online.ended || online.reconnectTimer) return;
+    if (!online.reconnecting) {
+        online.reconnecting = true;
+        online.reconnectDeadline = Date.now() + 55000;
+        online.reconnectAttempts = 0;
+    }
+    if (Date.now() >= online.reconnectDeadline) {
+        online.reconnecting = false;
+        onlineOnDisconnect('再接続できませんでした');
+        if (online.ws) try { online.ws.close() } catch (_) {}
+        return;
+    }
+    online.status = 'reconnecting';
+    online.notice = '接続が切れました。再接続しています…';
+    const delay = Math.min(1000 * 2 ** Math.min(online.reconnectAttempts++, 3), 8000,
+        Math.max(0, online.reconnectDeadline - Date.now()));
+    online.reconnectTimer = setTimeout(() => {
+        online.reconnectTimer = null;
+        if (!online.active || !online.reconnecting) return;
+        if (Date.now() >= online.reconnectDeadline) onlineScheduleReconnect();
+        else onlineOpenSocket();
+    }, delay);
+    render();
 }
 
 function onlineOnMessage(msg) {
     switch (msg.type) {
         case 'room': {
+            if (msg.guestToken) online.reconnectToken = msg.guestToken;
+            if (online.handshakeTimer) clearTimeout(online.handshakeTimer);
+            const resumed = online.reconnecting || msg.reconnecting;
+            online.connectedOnce = true; online.reconnecting = false;
+            online.peerOffline = !!msg.peerOffline;
+            online.reconnectAttempts = 0; online.reconnectDeadline = 0;
             online.ruleMode = msg.ruleMode === 'casual' ? 'casual' : 'official';
+            if (resumed) {
+                online.status = game ? 'battle' : 'waiting';
+                online.notice = online.peerOffline ? '相手の再接続を待っています…' : '再接続しました';
+                if (online.role === 'host' && game) onlineBroadcastState();
+                if (online.role === 'guest' && !game && online.guestSetup && !online.peerOffline)
+                    onlineSend({ type: 'setup', setup: online.guestSetup });
+                render(); return;
+            }
             if (online.role === 'host') {
                 online.status = 'waiting';
                 online.notice = `部屋コード ${online.code} を相手に伝えてください。参加を待っています…`;
@@ -186,6 +248,23 @@ function onlineOnMessage(msg) {
             onlineUpdateBar(); if (!game) render();
             return;
         }
+        case 'peerDisconnected': {
+            online.peerOffline = true;
+            online.notice = '相手の再接続を待っています…';
+            render(); return;
+        }
+        case 'peerReconnected': {
+            online.peerOffline = false;
+            online.peerName = msg.name || online.peerName;
+            online.notice = '相手が再接続しました';
+            if (online.role === 'host') {
+                if (online.hostSetup) onlineSend({ type: 'hostSetup', setup: online.hostSetup });
+                if (game) onlineBroadcastState();
+            } else if (!game && online.guestSetup) {
+                onlineSend({ type: 'setup', setup: online.guestSetup });
+            }
+            render(); return;
+        }
         case 'hostSetup': { // ゲストがホスト編成（カスタムカード含む）を受信
             if (online.role !== 'guest') return;
             const error = onlineValidateSetup(msg.setup, online.ruleMode);
@@ -208,6 +287,11 @@ function onlineOnMessage(msg) {
                 return;
             }
             online.guestSetup = msg.setup;
+            if (game) {
+                if (online.hostSetup) onlineSend({ type: 'hostSetup', setup: online.hostSetup });
+                onlineBroadcastState();
+                return;
+            }
             onlineStartBattle();
             return;
         }
@@ -251,6 +335,13 @@ function onlineOnMessage(msg) {
             return;
         }
         case 'error': {
+            if (online.reconnecting) {
+                online.reconnecting = false;
+                if (online.handshakeTimer) clearTimeout(online.handshakeTimer);
+                onlineOnDisconnect(msg.message || '再接続できませんでした');
+                if (online.ws) try { online.ws.close() } catch (e) {}
+                return;
+            }
             online.status = 'error';
             online.notice = msg.message || 'エラーが発生しました';
             online.active = false;
@@ -325,6 +416,10 @@ function onlineOnDisconnect(reason) {
 function onlineLeave(notify = true) {
     if (notify) onlineSend({ type: 'leave' });
     if (online.pingTimer) clearInterval(online.pingTimer);
+    if (online.reconnectTimer) clearTimeout(online.reconnectTimer);
+    if (online.handshakeTimer) clearTimeout(online.handshakeTimer);
+    online.reconnectTimer = null; online.handshakeTimer = null;
+    online.reconnectToken = null; online.reconnecting = false; online.connectedOnce = false; online.peerOffline = false;
     if (online.ws) try { online.ws.close() } catch (e) { }
     online.ws = null; online.active = false; online.role = null; online.code = null;
     online.status = 'idle'; online.ended = false; online.disconnectWin = false;
@@ -622,6 +717,7 @@ handleAction = async function (el) {
     if (act === 'onlineJoin') { onlineJoinRoom(); return; }
     if (act === 'onlineLeave') { onlineLeave(true); return; }
     if (act === 'onlineChatSend') { onlineSendChat(); return; }
+    if (online.active && (online.reconnecting || online.peerOffline) && act !== 'mode') return;
     if (online.active && act === 'mode' && el.dataset.val !== 'online') {
         if (!confirm('オンライン対戦の部屋を出ますか？')) return;
         onlineLeave(true);
